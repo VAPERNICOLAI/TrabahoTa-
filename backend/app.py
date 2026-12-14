@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo
 
 import os
 import sqlite3
@@ -117,6 +118,12 @@ INTEGRITY_ERRORS = (
 
 
 def execute_query(connection, query, params=()):
+    query = query.replace(
+        "DATE('now')",
+        "'" + __import__('datetime').datetime.now(
+            ZoneInfo("Asia/Manila")
+        ).date().isoformat() + "'"
+    )
     if USE_POSTGRES:
         query = query.replace("?", "%s")
         query = query.replace("DATE('now')", "CURRENT_DATE")
@@ -178,6 +185,11 @@ def role_required(required_role):
                     SELECT role
                     FROM users
                     WHERE id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM companies c
+                          WHERE c.user_id = users.id
+                            AND c.deleted_at IS NOT NULL
+                      )
                 """, (session["user_id"],)).fetchone()
             finally:
                 connection.close()
@@ -204,7 +216,7 @@ def get_company(connection):
     return execute_query(connection, """
         SELECT id, user_id, company_name, is_approved
         FROM companies
-        WHERE user_id = ?
+        WHERE user_id = ? AND deleted_at IS NULL
     """, (session["user_id"],)).fetchone()
 
 
@@ -315,7 +327,7 @@ def validate_opportunity(data, existing=None):
         if parsed_deadline.isoformat() != deadline:
             return None, "deadline must use YYYY-MM-DD"
 
-        if parsed_deadline < date.today():
+        if parsed_deadline < __import__('datetime').datetime.now(ZoneInfo('Asia/Manila')).date():
             return None, "deadline cannot be in the past"
 
     status = values.get("status")
@@ -386,6 +398,8 @@ def get_opportunities():
             JOIN companies c
                 ON o.company_id = c.id
             WHERE o.status = 'open'
+              AND o.deleted_at IS NULL
+              AND c.deleted_at IS NULL
               AND c.is_approved = 1
               AND (
                   o.deadline IS NULL
@@ -441,6 +455,19 @@ def register():
     if role not in ("student", "company"):
         return jsonify({
             "error": "Role must be student or company"
+        }), 400
+
+    import re
+
+    if (
+        len(email) > 254
+        or not re.fullmatch(
+            r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",
+            email
+        )
+    ):
+        return jsonify({
+            "error": "A valid email address is required"
         }), 400
 
     if role == "student" and not email.endswith("@my.xu.edu.ph"):
@@ -544,6 +571,11 @@ def login():
                 is_verified
             FROM users
             WHERE email = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM companies c
+                  WHERE c.user_id = users.id
+                    AND c.deleted_at IS NOT NULL
+              )
         """, (email,)).fetchone()
 
         if user is None or not check_password_hash(
@@ -587,6 +619,11 @@ def current_user():
             SELECT id, full_name, email, role, is_verified
             FROM users
             WHERE id = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM companies c
+                  WHERE c.user_id = users.id
+                    AND c.deleted_at IS NOT NULL
+              )
         """, (session["user_id"],)).fetchone()
 
         if user is None or user["role"] != session.get("role"):
@@ -736,7 +773,7 @@ def company_opportunities():
         rows = execute_query(connection, """
             SELECT *
             FROM opportunities
-            WHERE company_id = ?
+            WHERE company_id = ? AND deleted_at IS NULL
             ORDER BY created_at DESC, id DESC
         """, (company["id"],)).fetchall()
 
@@ -766,6 +803,8 @@ def get_single_opportunity(opportunity_id):
             FROM opportunities o
             JOIN companies c ON o.company_id = c.id
             WHERE o.id = ?
+              AND o.deleted_at IS NULL
+              AND c.deleted_at IS NULL
         """, (opportunity_id,)).fetchone()
 
         if opportunity is None:
@@ -783,7 +822,7 @@ def get_single_opportunity(opportunity_id):
             and opportunity["status"] == "open"
             and (
                 opportunity["deadline"] is None
-                or str(opportunity["deadline"]) >= date.today().isoformat()
+                or str(opportunity["deadline"]) >= __import__('datetime').datetime.now(ZoneInfo('Asia/Manila')).date().isoformat()
             )
         )
 
@@ -826,6 +865,7 @@ def update_opportunity(opportunity_id):
             SELECT *
             FROM opportunities
             WHERE id = ?
+              AND deleted_at IS NULL
         """, (opportunity_id,)).fetchone()
 
         if opportunity is None:
@@ -862,6 +902,7 @@ def update_opportunity(opportunity_id):
                 status = ?
             WHERE id = ?
               AND company_id = ?
+              AND deleted_at IS NULL
         """, (
             values["title"],
             values["description"],
@@ -879,6 +920,7 @@ def update_opportunity(opportunity_id):
             SELECT *
             FROM opportunities
             WHERE id = ?
+              AND deleted_at IS NULL
         """, (opportunity_id,)).fetchone()
 
         return jsonify({
@@ -903,54 +945,42 @@ def delete_opportunity(opportunity_id):
         company = get_company(connection)
 
         if company is None:
-            return jsonify({
-                "error": "Company profile not found"
-            }), 404
+            return jsonify({"error": "Company profile not found"}), 404
+
+        if not company["is_approved"]:
+            return jsonify({"error": "Company approval is required"}), 403
 
         opportunity = execute_query(connection, """
             SELECT id, company_id
             FROM opportunities
-            WHERE id = ?
+            WHERE id = ? AND deleted_at IS NULL
         """, (opportunity_id,)).fetchone()
 
         if opportunity is None:
-            return jsonify({
-                "error": "Opportunity not found"
-            }), 404
+            return jsonify({"error": "Opportunity not found"}), 404
 
         if opportunity["company_id"] != company["id"]:
-            return jsonify({
-                "error": "You do not own this opportunity"
-            }), 403
+            return jsonify({"error": "You do not own this opportunity"}), 403
 
-        if not company["is_approved"]:
-            return jsonify({
-                "error": "Company approval is required"
-            }), 403
-
-        application_count = execute_query(connection, """
-            SELECT COUNT(*) AS total
-            FROM applications
-            WHERE opportunity_id = ?
-        """, (opportunity_id,)).fetchone()["total"]
-
-        if application_count > 0:
-            return jsonify({
-                "error": (
-                    "Cannot delete an opportunity with applications. "
-                    "Close the opportunity instead."
-                )
-            }), 409
-
-        execute_query(connection, """
-            DELETE FROM opportunities
+        cursor = execute_query(connection, """
+            UPDATE opportunities
+            SET status = 'closed',
+                deleted_at = CURRENT_TIMESTAMP
             WHERE id = ?
               AND company_id = ?
+              AND deleted_at IS NULL
         """, (opportunity_id, company["id"]))
 
-        connection.commit()
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return jsonify({"error": "Opportunity already archived"}), 409
 
+        connection.commit()
         return "", 204
+
+    except DATABASE_ERRORS:
+        connection.rollback()
+        return jsonify({"error": "Unable to archive opportunity"}), 500
 
     finally:
         connection.close()
@@ -992,6 +1022,8 @@ def apply_for_opportunity(opportunity_id):
             FROM opportunities o
             JOIN companies c ON o.company_id = c.id
             WHERE o.id = ?
+              AND o.deleted_at IS NULL
+              AND c.deleted_at IS NULL
         """, (opportunity_id,)).fetchone()
 
         if opportunity is None:
@@ -1013,8 +1045,8 @@ def apply_for_opportunity(opportunity_id):
         if opportunity["is_expired"]:
             return jsonify({
                 "error": "The application deadline has passed",
-                "code": "DEADLINE_EXPIRED"
-            }), 409
+                "code": "DEADLINE_PASSED"
+            }), 422
 
         existing_application = execute_query(connection, """
             SELECT id, status
@@ -1049,6 +1081,23 @@ def apply_for_opportunity(opportunity_id):
             session["user_id"],
             opportunity_id
         ))
+
+        recipient = execute_query(connection, """
+            SELECT c.user_id
+            FROM opportunities o
+            JOIN companies c ON o.company_id = c.id
+            WHERE o.id = ?
+              AND c.deleted_at IS NULL
+        """, (opportunity_id,)).fetchone()
+
+        if recipient:
+            create_notification(
+                connection,
+                recipient["user_id"],
+                "new_application",
+                "New Application",
+                "A student submitted a new application to your opportunity."
+            )
 
         connection.commit()
 
@@ -1090,6 +1139,7 @@ def get_student_applications():
                 a.opportunity_id,
                 a.status,
                 a.applied_at,
+                a.withdrawn_at,
                 o.title,
                 o.opportunity_type,
                 o.location,
@@ -1108,7 +1158,7 @@ def get_student_applications():
         pending_statuses = {
             "submitted",
             "pending",
-            "under_review"
+            "under_review", "interview"
         }
 
         return jsonify({
@@ -1152,6 +1202,7 @@ def get_company_applications():
                 a.opportunity_id,
                 a.status,
                 a.applied_at,
+                a.withdrawn_at,
                 u.full_name AS student_name,
                 CASE
                     WHEN a.status = 'withdrawn' THEN NULL
@@ -1175,7 +1226,7 @@ def get_company_applications():
                 if application["status"] in (
                     "submitted",
                     "pending",
-                    "under_review"
+                    "under_review", "interview"
                 )
             )
         }), 200
@@ -1196,6 +1247,7 @@ def get_company_applications():
 APPLICATION_STATUSES = {
     "submitted",
     "under_review",
+    "interview",
     "accepted",
     "rejected",
     "withdrawn"
@@ -1203,7 +1255,8 @@ APPLICATION_STATUSES = {
 
 APPLICATION_STATUS_TRANSITIONS = {
     "submitted": {"under_review"},
-    "under_review": {"accepted", "rejected"},
+    "under_review": {"interview", "accepted", "rejected"},
+    "interview": {"accepted", "rejected"},
     "accepted": set(),
     "rejected": set(),
     "withdrawn": set(),
@@ -1327,6 +1380,21 @@ def update_application_status(application_id):
                 "error": "Application status changed. Refresh and try again."
             }), 409
 
+        recipient = execute_query(connection, """
+            SELECT student_id FROM applications
+            WHERE id = ?
+        """, (application_id,)).fetchone()
+
+        if recipient:
+            create_notification(
+                connection,
+                recipient["student_id"],
+                "application_status",
+                "Application Status Updated",
+                "Your application status is now " +
+                status.replace("_", " ").title() + "."
+            )
+
         connection.commit()
 
         return jsonify({
@@ -1376,18 +1444,18 @@ def admin_dashboard():
             """,
             "approved_companies": """
                 SELECT COUNT(*) AS total FROM companies
-                WHERE is_approved = 1
+                WHERE is_approved = 1 AND deleted_at IS NULL
             """,
             "pending_companies": """
                 SELECT COUNT(*) AS total FROM companies
-                WHERE is_approved = 0
+                WHERE is_approved = 0 AND deleted_at IS NULL
             """,
             "total_opportunities": """
                 SELECT COUNT(*) AS total FROM opportunities
             """,
             "open_opportunities": """
                 SELECT COUNT(*) AS total FROM opportunities
-                WHERE status = 'open'
+                WHERE status = 'open' AND deleted_at IS NULL
             """,
             "total_applications": """
                 SELECT COUNT(*) AS total FROM applications
@@ -1434,6 +1502,7 @@ def admin_companies():
                 u.created_at
             FROM companies c
             JOIN users u ON c.user_id = u.id
+            WHERE c.deleted_at IS NULL
             ORDER BY c.id DESC
         """).fetchall()
 
@@ -1481,7 +1550,7 @@ def admin_company_approval(company_id):
         cursor = execute_query(connection, """
             UPDATE companies
             SET is_approved = ?
-            WHERE id = ?
+            WHERE id = ? AND deleted_at IS NULL
         """, (int(approved), company_id))
 
 
@@ -1489,6 +1558,23 @@ def admin_company_approval(company_id):
             connection.rollback()
             return jsonify({"error": "Company not found"}), 404
 
+
+        recipient = execute_query(connection, """
+            SELECT user_id FROM companies
+            WHERE id = ?
+              AND deleted_at IS NULL
+        """, (company_id,)).fetchone()
+
+        if recipient:
+            create_notification(
+                connection,
+                recipient["user_id"],
+                "company_approval",
+                "Company Approval Updated",
+                "Your company has been approved."
+                if approved else
+                "Your company approval has been revoked."
+            )
 
         connection.commit()
 
@@ -1583,6 +1669,16 @@ def admin_student_verification(student_id):
             return jsonify({"error": "Student not found"}), 404
 
 
+        create_notification(
+            connection,
+            student_id,
+            "student_verification",
+            "Verification Updated",
+            "Your student account has been verified."
+            if verified else
+            "Your student verification has been revoked."
+        )
+
         connection.commit()
 
 
@@ -1655,6 +1751,7 @@ def admin_applications():
                 a.id,
                 a.status,
                 a.applied_at,
+                a.withdrawn_at,
                 u.full_name AS student_name,
                 u.email AS student_email,
                 o.title AS opportunity_title,
@@ -2427,7 +2524,8 @@ def withdraw_application(application_id):
 
         cursor = execute_query(connection, """
             UPDATE applications
-            SET status = 'withdrawn'
+            SET status = 'withdrawn',
+                withdrawn_at = CURRENT_TIMESTAMP
             WHERE id = ?
               AND student_id = ?
               AND status = ?
@@ -2443,6 +2541,24 @@ def withdraw_application(application_id):
             return jsonify({
                 "error": "Application status changed. Refresh and try again."
             }), 409
+
+        recipient = execute_query(connection, """
+            SELECT c.user_id
+            FROM applications a
+            JOIN opportunities o ON a.opportunity_id = o.id
+            JOIN companies c ON o.company_id = c.id
+            WHERE a.id = ?
+              AND c.deleted_at IS NULL
+        """, (application_id,)).fetchone()
+
+        if recipient:
+            create_notification(
+                connection,
+                recipient["user_id"],
+                "application_withdrawn",
+                "Application Withdrawn",
+                "A student has withdrawn an application."
+            )
 
         connection.commit()
 
@@ -2778,7 +2894,7 @@ def get_company_profile():
             FROM companies c
             JOIN users u
                 ON c.user_id = u.id
-            WHERE c.user_id = ?
+            WHERE c.user_id = ? AND c.deleted_at IS NULL
               AND u.role = 'company'
         """, (session["user_id"],)).fetchone()
 
@@ -3078,11 +3194,13 @@ def get_public_company_logo(company_id):
                 ON l.company_id = c.id
             WHERE c.id = ?
               AND c.is_approved = 1
+              AND c.deleted_at IS NULL
               AND EXISTS (
                   SELECT 1
                   FROM opportunities o
                   WHERE o.company_id = c.id
                     AND o.status = 'open'
+                    AND o.deleted_at IS NULL
                     AND (
                         o.deadline IS NULL
                         OR o.deadline >= DATE('now')
@@ -3184,6 +3302,193 @@ def get_applicant_profile_image(application_id):
         return jsonify({
             "error": "Unable to retrieve applicant profile picture."
         }), 500
+
+    finally:
+        connection.close()
+
+
+
+
+# API 46: ARCHIVE AUTHENTICATED COMPANY
+@app.route("/api/company/profile", methods=["DELETE"])
+@role_required("company")
+def archive_company_profile():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict) or data.get("confirm") is not True:
+        return jsonify({
+            "error": "Explicit confirmation is required"
+        }), 400
+
+    connection = get_db_connection()
+
+    try:
+        company = get_company(connection)
+
+        if company is None:
+            return jsonify({"error": "Company not found"}), 404
+
+        cursor = execute_query(connection, """
+            UPDATE companies
+            SET deleted_at = CURRENT_TIMESTAMP,
+                is_approved = 0
+            WHERE id = ? AND deleted_at IS NULL
+        """, (company["id"],))
+
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return jsonify({"error": "Company already archived"}), 409
+
+        execute_query(connection, """
+            UPDATE opportunities
+            SET status = 'closed',
+                deleted_at = CURRENT_TIMESTAMP
+            WHERE company_id = ?
+              AND deleted_at IS NULL
+        """, (company["id"],))
+
+        connection.commit()
+        session.clear()
+
+        return jsonify({
+            "message": "Company archived successfully",
+            "applications_preserved": True
+        }), 200
+
+    except DATABASE_ERRORS:
+        connection.rollback()
+        return jsonify({"error": "Unable to archive company"}), 500
+
+    finally:
+        connection.close()
+
+
+
+
+# =====================================================
+# NOTIFICATIONS REST API
+# =====================================================
+
+def create_notification(
+    connection, user_id, notification_type, title, message
+):
+    execute_query(connection, """
+        INSERT INTO notifications
+        (user_id, notification_type, title, message)
+        VALUES (?, ?, ?, ?)
+    """, (user_id, notification_type, title, message))
+
+
+def notification_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        role = session.get("role")
+
+        if role not in ("student", "company", "admin"):
+            return jsonify({
+                "error": "Authentication required"
+            }), 401
+
+        return role_required(role)(view)(*args, **kwargs)
+
+    return wrapped
+
+
+@app.route("/api/notifications", methods=["GET"])
+@notification_required
+def get_notifications():
+    connection = get_db_connection()
+
+    try:
+        rows = execute_query(connection, """
+            SELECT id, notification_type, title, message,
+                   is_read, created_at, read_at
+            FROM notifications
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT 50
+        """, (session["user_id"],)).fetchall()
+
+        return jsonify({
+            "notifications": [
+                serialize_row(row) for row in rows
+            ]
+        }), 200
+
+    finally:
+        connection.close()
+
+
+@app.route("/api/notifications/unread-count", methods=["GET"])
+@notification_required
+def unread_notification_count():
+    connection = get_db_connection()
+
+    try:
+        row = execute_query(connection, """
+            SELECT COUNT(*) AS total
+            FROM notifications
+            WHERE user_id = ? AND is_read = 0
+        """, (session["user_id"],)).fetchone()
+
+        return jsonify({
+            "unread_count": row["total"]
+        }), 200
+
+    finally:
+        connection.close()
+
+
+@app.route(
+    "/api/notifications/<int:notification_id>/read",
+    methods=["PATCH"]
+)
+@notification_required
+def read_notification(notification_id):
+    connection = get_db_connection()
+
+    try:
+        cursor = execute_query(connection, """
+            UPDATE notifications
+            SET is_read = 1,
+                read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+            WHERE id = ? AND user_id = ?
+        """, (notification_id, session["user_id"]))
+
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return jsonify({
+                "error": "Notification not found"
+            }), 404
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Notification marked as read"
+        }), 200
+
+    finally:
+        connection.close()
+
+
+@app.route("/api/notifications/read-all", methods=["PATCH"])
+@notification_required
+def read_all_notifications():
+    connection = get_db_connection()
+
+    try:
+        execute_query(connection, """
+            UPDATE notifications
+            SET is_read = 1,
+                read_at = CURRENT_TIMESTAMP
+            WHERE user_id = ? AND is_read = 0
+        """, (session["user_id"],))
+
+        connection.commit()
+
+        return jsonify({
+            "message": "All notifications marked as read"
+        }), 200
 
     finally:
         connection.close()

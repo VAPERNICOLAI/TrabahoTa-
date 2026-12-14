@@ -388,5 +388,64 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    // Company account archival
+    const archiveButton = document.createElement("button");
+    archiveButton.type = "button";
+    archiveButton.textContent = "Archive Company Account";
+    archiveButton.className = "btn danger";
+    archiveButton.style.marginTop = "16px";
+
+    const profileMessage = $("company-profile-message");
+
+    profileMessage.insertAdjacentElement(
+        "afterend", archiveButton
+    );
+
+    archiveButton.addEventListener("click", async () => {
+        const confirmed = window.confirm(
+            "Archive your company account? " +
+            "All opportunities will be closed, " +
+            "existing applications will be preserved, " +
+            "and you will no longer be able to log in."
+        );
+
+        if (!confirmed) return;
+
+        if (window.prompt(
+            "Type ARCHIVE to confirm account archival."
+        ) !== "ARCHIVE") return;
+
+        archiveButton.disabled = true;
+
+        try {
+            const response = await fetch(
+                API.slice(0, -5),
+                {
+                    method: "DELETE",
+                    credentials: "include",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ confirm: true })
+                }
+            );
+
+            const result = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    result.error || "Unable to archive company."
+                );
+            }
+
+            alert("Company account archived successfully.");
+            window.location.replace("login.html");
+
+        } catch (error) {
+            alert(error.message);
+            archiveButton.disabled = false;
+        }
+    });
+
     initialize();
 });

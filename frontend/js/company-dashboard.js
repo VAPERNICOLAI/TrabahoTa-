@@ -22,7 +22,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     const applicationTransitions = {
         submitted: ["under_review"],
         pending: ["under_review"],
-        under_review: ["accepted", "rejected"],
+        under_review: ["interview", "accepted", "rejected"],
+        interview: ["accepted", "rejected"],
         accepted: [],
         rejected: [],
         withdrawn: []
@@ -136,6 +137,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             submitted: "Submitted",
             pending: "Pending",
             under_review: "Under Review",
+            interview: "Interview",
             accepted: "Accepted",
             rejected: "Rejected",
             withdrawn: "Withdrawn"
@@ -254,10 +256,10 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
 
             actions.appendChild(
-                makeButton("Delete", "danger", async () => {
+                makeButton("Archive", "danger", async () => {
 
                     if (!confirm(
-                        `Delete "${opportunity.title}" permanently?`
+                        `Archive "${opportunity.title}"? Existing applications will be preserved.`
                     )) return;
 
                     try {
@@ -269,7 +271,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
                         await loadPostings();
 
-                        notify("Opportunity deleted successfully.");
+                        notify("Opportunity archived successfully.");
 
                     } catch (error) {
 

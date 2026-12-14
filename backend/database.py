@@ -194,6 +194,57 @@ def init_db():
             )
         """)
 
+        # PROFESSOR FEEDBACK: INCREMENTAL MIGRATION
+        migrations = {
+            "applications": ["withdrawn_at"],
+            "companies": ["deleted_at"],
+            "opportunities": ["deleted_at"],
+        }
+
+        for table, columns in migrations.items():
+            if USE_POSTGRES:
+                for column in columns:
+                    connection.execute(
+                        f"ALTER TABLE {table} "
+                        f"ADD COLUMN IF NOT EXISTS {column} TIMESTAMP"
+                    )
+            else:
+                existing_columns = {
+                    row["name"]
+                    for row in connection.execute(
+                        f"PRAGMA table_info({table})"
+                    ).fetchall()
+                }
+
+                for column in columns:
+                    if column not in existing_columns:
+                        connection.execute(
+                            f"ALTER TABLE {table} "
+                            f"ADD COLUMN {column} TIMESTAMP"
+                        )
+
+        # TABLE 9: NOTIFICATIONS
+        connection.execute(f"""
+            CREATE TABLE IF NOT EXISTS notifications (
+                id {primary_key},
+                user_id INTEGER NOT NULL,
+                notification_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                is_read INTEGER NOT NULL DEFAULT 0
+                    CHECK (is_read IN (0, 1)),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                read_at TIMESTAMP,
+                FOREIGN KEY (user_id) REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_notifications_user
+            ON notifications (user_id, is_read, id)
+        """)
+
         connection.commit()
 
     except Exception:
