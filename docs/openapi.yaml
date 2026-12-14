@@ -1,53 +1,88 @@
 openapi: 3.0.3
 info:
   title: TrabahoTa! REST API
-  version: 1.1.0
-  description: 'API design for TrabahoTa!: From Tambay to Trabaho. An academic web application connecting Xavier
-    University student applicants with participating companies and organizations. This specification documents only
-    the project-owned Flask API, not third-party services. Company actions are restricted to owned resources; student
-    applications are private to authorized users. Passwords must be securely hashed and never returned by API responses.
-    Eligibility, application state changes, withdrawal, and soft-deletion rules are defined below. Administrator
-    verification is an internal review step; no administrator endpoints are specified in this version. Email verification
-    and company approval are required design rules; the administrative approval workflow is manual in this checkpoint
-    and must be implemented before production use.'
+  version: 2.0.0
+  description: 'Implementation contract for TrabahoTa! (ITCC 14, Xavier University, SDG 8), based on the source
+    at a077fd5 and the accompanying registration regex correction. Documents only the project-owned Flask API. Flask
+    session cookies, not JWT. Manual administrator verification and approval; no automated email ownership verification.
+    Mutating requests require an allowed Origin: https://trabahota.netlify.app in production or http://127.0.0.1:5500
+    / http://localhost:5500 in development. Browser Swagger Try it out may be blocked by CORS/Origin restrictions;
+    use the same-origin frontend or an authorized cookie-aware client. Do not test destructive actions on real accounts.
+    Responses describe handled application outcomes; uncaught framework errors may differ. Image input limits and
+    formats are delegated to image_utils.py, not present in the review archive.'
 servers:
-- url: http://localhost:5000/api
-  description: Local Flask development server
+- url: https://trabahota.netlify.app/api
+  description: Production same-origin proxy
+- url: https://trabahota-api.onrender.com/api
+  description: Direct Render API; same-origin Netlify proxy recommended for browser sessions
+- url: http://127.0.0.1:5000/api
+  description: Local Flask
 tags:
 - name: Authentication
-  description: Student and company sign-up and sign-in
-- name: Profiles
-  description: Account profile and private student qualifications
-- name: Companies
-  description: Company profiles
+- name: Student
+- name: Company
 - name: Opportunities
-  description: Job, OJT, internship and training listings
 - name: Applications
-  description: Student applications and review statuses
+- name: Administration
+- name: Notifications
+- name: System
 paths:
+  /health:
+    get:
+      tags:
+      - System
+      summary: Check API and database health
+      operationId: health_check
+      description: 'Access: Public. Readiness check.'
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          description: Database query failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
   /auth/register:
     post:
       tags:
       - Authentication
-      summary: Register a student or company account
-      operationId: register_a_student_or_company_account
+      summary: Register student or company
+      operationId: register
+      description: Student XU-domain requirement and manual administrator verification; company name required for
+        company registration. Email ownership is not verified. Contract assumes the registration regex correction
+        supplied with this package. Mutating requests require an allowed Origin header.
+      security: []
       responses:
         '201':
-          description: Account created with verification_status=pending; posting/applying privileges unavailable
-            until verified/approved.
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                $ref: '#/components/schemas/RegistrationResult'
         '400':
           description: Invalid request data
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-      description: Student accounts require an @my.xu.edu.ph email and verification of email ownership before applying.
-        Company accounts require organizational email verification, a company profile, and manual administrator
-        review before posting. Registration never grants immediate company posting permission.
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict with current resource state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         required: true
         content:
@@ -58,15 +93,31 @@ paths:
     post:
       tags:
       - Authentication
-      summary: Log in and receive an access token
-      operationId: log_in_and_receive_an_access_token
+      summary: Sign in
+      operationId: login
+      description: 'Access: Public. Establishes Flask session cookie; archived companies cannot sign in. Mutating
+        requests require an allowed Origin header.'
+      security: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AuthResponse'
+                type: object
+                properties:
+                  message:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+                required:
+                - message
+                - user
+          headers:
+            Set-Cookie:
+              description: Flask session cookie; HttpOnly, SameSite=Lax, Secure in production.
+              schema:
+                type: string
         '400':
           description: Invalid request data
           content:
@@ -74,7 +125,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
@@ -85,306 +142,108 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Credentials'
-  /profile:
+  /auth/me:
     get:
       tags:
-      - Profiles
-      summary: Get the authenticated user profile
-      operationId: get_the_authenticated_user_profile
+      - Authentication
+      summary: Get current account
+      operationId: current_user
+      description: 'Access: Authenticated. Identity is derived from session, not JWT.'
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/User'
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                required:
+                - user
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-      security:
-      - bearerAuth: []
-      description: Authenticated account; verification_status indicates eligibility. Student qualifications are
-        retrieved through /students/me.
-    patch:
-      tags:
-      - Profiles
-      summary: Update the authenticated user profile
-      operationId: update_the_authenticated_user_profile
-      responses:
-        '200':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/User'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProfileUpdate'
-      security:
-      - bearerAuth: []
-  /companies:
+  /auth/logout:
     post:
       tags:
-      - Companies
-      summary: Create a company profile
-      operationId: create_a_company_profile
-      responses:
-        '201':
-          description: Company profile created, verification_status=pending; an administrator must approve it before
-            posting.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Company'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Insufficient permissions
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      description: Company account creates its own company profile; company remains pending until administrator
-        approval. Posting is prohibited while pending, rejected, or suspended.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CompanyCreate'
+      - Authentication
+      summary: Sign out
+      operationId: logout
+      description: 'Access: Authenticated. Clears the session. Mutating requests require an allowed Origin header.'
       security:
-      - bearerAuth: []
-  /companies/{company_id}:
-    get:
-      tags:
-      - Companies
-      summary: Get a company profile
-      operationId: get_a_company_profile
+      - sessionCookie: []
       responses:
         '200':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Company'
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      parameters:
-      - name: company_id
-        in: path
-        required: true
-        description: Unique company id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-    patch:
-      tags:
-      - Companies
-      summary: Update an owned company profile
-      operationId: update_an_owned_company_profile
-      responses:
-        '200':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Company'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Insufficient permissions
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CompanyUpdate'
-      parameters:
-      - name: company_id
-        in: path
-        required: true
-        description: Unique company id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-      description: Owner can edit own company profile, but cannot self-approve verification_status. Approval is
-        set only by an authorized administrator after manual organizational identity review.
-    delete:
-      tags:
-      - Companies
-      summary: Delete an owned company profile
-      operationId: delete_an_owned_company_profile
-      responses:
-        '200':
-          description: Company and its opportunities archived; historical applications preserved.
+          description: Success
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Message'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      parameters:
-      - name: company_id
-        in: path
-        required: true
-        description: Unique company id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-      description: 'Soft-delete owned company: set deleted_at, disable login posting privileges, archive all its
-        opportunities (set deleted_at and close status). Existing applications and their decisions are retained
-        for history and remain accessible to their applicants; company can no longer manage them. No cascading hard
-        deletes.'
   /opportunities:
     get:
       tags:
       - Opportunities
-      summary: List and search opportunities
-      operationId: list_and_search_opportunities
+      summary: List public opportunities
+      operationId: get_opportunities
+      description: Public listing contains only open, non-archived, non-expired opportunities of approved active
+        companies. No query parameters are read by this handler.
+      security: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/OpportunityList'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      parameters:
-      - name: search
-        in: query
-        required: false
-        description: Search opportunity titles and descriptions
-        schema:
-          type: string
-        example: IT intern
-      - name: opportunity_type
-        in: query
-        required: false
-        schema:
-          type: string
-          enum:
-          - internship
-          - ojt
-          - part_time
-          - training
-          - entry_level
-      - name: status
-        in: query
-        required: false
-        schema:
-          type: string
-          enum:
-          - open
-          - closed
-      description: Public search returns only active, non-archived opportunities from approved companies; closed
-        opportunities may be included when explicitly filtering by status. Archived records are never publicly listed.
+                type: object
+                properties:
+                  opportunities:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PublicOpportunity'
+                required:
+                - opportunities
     post:
       tags:
       - Opportunities
-      summary: Create a job or training opportunity
-      operationId: create_a_job_or_training_opportunity
+      summary: Create opportunity
+      operationId: create_opportunity
+      description: 'Access: Company. Approved company only; company identity comes from the session. Mutating requests
+        require an allowed Origin header.'
+      security:
+      - sessionCookie: []
       responses:
         '201':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Opportunity'
-              example:
-                opportunity_id: 12
-                company_id: 3
-                title: IT Intern
-                opportunity_type: internship
-                description: Assist the IT support team.
-                location: Cagayan de Oro City
-                deadline: '2026-12-15'
-                status: open
+                type: object
+                properties:
+                  message:
+                    type: string
+                  opportunity:
+                    $ref: '#/components/schemas/Opportunity'
+                required:
+                - message
+                - opportunity
         '400':
           description: Invalid request data
           content:
@@ -392,51 +251,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Company account is not approved or has no posting permission
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: COMPANY_NOT_APPROVED
-                message: Company approval is required before posting.
-      description: Only an authenticated company account with verification_status=approved and active company profile
-        may create an opportunity. Company ID is taken from authenticated account, not trusted from request body.
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/OpportunityCreate'
-            example:
-              title: IT Intern
-              opportunity_type: internship
-              description: Assist the IT support team.
-              location: Cagayan de Oro City
-              deadline: '2026-12-15'
-      security:
-      - bearerAuth: []
   /opportunities/{opportunity_id}:
     get:
       tags:
       - Opportunities
-      summary: Get an opportunity by ID
-      operationId: get_an_opportunity_by_id
+      summary: Retrieve an opportunity
+      operationId: get_single_opportunity
+      description: Public visibility uses the same eligibility rules as the listing; an owning company session can
+        also retrieve its non-archived listing even if closed, expired or unapproved.
+      security: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Opportunity'
+                type: object
+                properties:
+                  opportunity:
+                    $ref: '#/components/schemas/OpportunityDetail'
+                required:
+                - opportunity
         '404':
-          description: Resource not found
+          description: Resource not found or not accessible
           content:
             application/json:
               schema:
@@ -445,23 +305,32 @@ paths:
       - name: opportunity_id
         in: path
         required: true
-        description: Unique opportunity id
         schema:
           type: integer
-          minimum: 1
-        example: 12
     put:
       tags:
       - Opportunities
-      summary: Update an owned opportunity
-      operationId: update_an_owned_opportunity
+      summary: Update owned opportunity
+      operationId: update_opportunity
+      description: Approved owner only. PUT accepts a nonempty subset of allowed fields; omitted fields are preserved.
+        Closed opportunities cannot reopen. Mutating requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Opportunity'
+                type: object
+                properties:
+                  message:
+                    type: string
+                  opportunity:
+                    $ref: '#/components/schemas/Opportunity'
+                required:
+                - message
+                - opportunity
         '400':
           description: Invalid request data
           content:
@@ -469,270 +338,136 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Resource not found
+          description: Resource not found or not accessible
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '409':
-          description: Opportunity archived or update conflicts with current state
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error: RESOURCE_ARCHIVED
-                message: Archived opportunities cannot be modified.
-      description: Only the approved owning company may update an active opportunity. Changing status to closed
-        prevents new applications; existing application history remains unchanged. Archived opportunities cannot
-        be edited.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OpportunityCreate'
       parameters:
       - name: opportunity_id
         in: path
         required: true
-        description: Unique opportunity id
         schema:
           type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-    delete:
-      tags:
-      - Opportunities
-      summary: Delete an owned opportunity
-      operationId: delete_an_owned_opportunity
-      responses:
-        '200':
-          description: Opportunity archived; existing applications retained.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Message'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Insufficient permissions
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      description: 'Soft-delete owned opportunity: set deleted_at and status=closed; remove from public listings
-        and block new applications. Preserve every existing application and its status for student history. No cascading
-        hard delete.'
-      parameters:
-      - name: opportunity_id
-        in: path
-        required: true
-        description: Unique opportunity id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-    patch:
-      tags:
-      - Opportunities
-      summary: Partially update an owned opportunity
-      operationId: partially_update_an_owned_opportunity
-      responses:
-        '200':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Opportunity'
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Insufficient permissions
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Resource not found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Opportunity archived or update conflicts with current state
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error: RESOURCE_ARCHIVED
-                message: Archived opportunities cannot be modified.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/OpportunityUpdate'
-      parameters:
-      - name: opportunity_id
-        in: path
-        required: true
-        description: Unique opportunity id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-      description: Only the approved owning company may update an active opportunity. Changing status to closed
-        prevents new applications; existing application history remains unchanged. Archived opportunities cannot
-        be edited.
-  /applications:
-    get:
+    delete:
       tags:
-      - Applications
-      summary: List applications visible to the signed-in user
-      operationId: list_applications_visible_to_the_signed_in_user
+      - Opportunities
+      summary: Archive owned opportunity
+      operationId: delete_opportunity
+      description: 'Access: Company. Sets deleted_at and closes listing. Existing applications remain. Mutating
+        requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
       responses:
-        '200':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApplicationList'
+        '204':
+          description: Opportunity archived; application history retained. Empty response body.
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-      description: Student sees only their own applications. Company sees only applications for opportunities it
-        owns; each returned application includes applicant name, verified XU email, course, skills, qualifications
-        summary, and optional résumé URL. Archived opportunities do not erase application history. Company must
-        be active and approved to access applicant details.
-      parameters:
-      - name: status
-        in: query
-        required: false
-        schema:
-          type: string
-          enum:
-          - submitted
-          - under_review
-          - interview
-          - accepted
-          - rejected
-          - withdrawn
-      - name: opportunity_id
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 1
-      security:
-      - bearerAuth: []
-    post:
-      tags:
-      - Applications
-      summary: Submit an application for an opportunity
-      operationId: submit_an_application_for_an_opportunity
-      responses:
-        '201':
-          description: Successful request
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Application'
-              example:
-                application_id: 25
-                user_id: 5
-                opportunity_id: 12
-                date_applied: '2026-11-13T10:00:00+08:00'
-                status: submitted
-        '400':
-          description: Invalid request data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Missing or invalid authentication
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Not an XU-verified student, or insufficient permissions (NOT_VERIFIED).
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Opportunity not found or archived.
+          description: Resource not found or not accessible
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: 'DUPLICATE_APPLICATION if student already applied (even if withdrawn); OPPORTUNITY_CLOSED
-            if listing closed; COMPANY_NOT_APPROVED if company no longer authorized. Example: {"error":"OPPORTUNITY_CLOSED","message":"This
-            opportunity is closed."}'
+          description: Conflict with current resource state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: opportunity_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /opportunities/{opportunity_id}/apply:
+    post:
+      tags:
+      - Applications
+      summary: Submit application
+      operationId: apply_for_opportunity
+      description: Verified student, approved active company, open non-archived opportunity. No request body. Deadline,
+        when present, is inclusive in Asia/Manila. HTTP 409 for closed/duplicate/reapplication; 422 DEADLINE_PASSED.
+        Mutating requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  application:
+                    $ref: '#/components/schemas/ApplicationCreated'
+                required:
+                - message
+                - application
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict with current resource state
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
-                error: DUPLICATE_APPLICATION
-                message: You have already applied to this opportunity.
+                error: You have already applied for this opportunity
+                code: DUPLICATE_APPLICATION
         '422':
           description: Application deadline has passed
           content:
@@ -740,67 +475,146 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
               example:
-                error: DEADLINE_PASSED
-                message: This opportunity no longer accepts applications after its deadline.
-      description: 'Only verified XU student accounts can apply. Opportunity must exist, not be archived, have status=open,
-        belong to an approved active company, and have deadline on or after today (Asia/Manila). One application
-        per student per opportunity, including withdrawn records: withdrawal does not permit reapplication. Student
-        ID is inferred from token.'
-      requestBody:
+                error: The application deadline has passed
+                code: DEADLINE_PASSED
+      parameters:
+      - name: opportunity_id
+        in: path
         required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApplicationCreate'
-            example:
-              opportunity_id: 12
-      security:
-      - bearerAuth: []
-  /applications/{application_id}:
+        schema:
+          type: integer
+  /student/dashboard:
     get:
       tags:
-      - Applications
-      summary: Get an application by ID
-      operationId: get_an_application_by_id
+      - Student
+      summary: Get student dashboard
+      operationId: student_dashboard
+      description: 'Access: Student. '
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Application'
-              example:
-                application_id: 25
-                user_id: 5
-                opportunity_id: 12
-                date_applied: '2026-11-13T10:00:00+08:00'
-                status: under_review
-                withdrawn_at: null
-                applicant:
-                  user_id: 5
-                  name: Alex Student
-                  email: alex@my.xu.edu.ph
-                  course: BS Information Technology
-                  year_level: 4
-                  skills:
-                  - Python
-                  - SQL
-                  qualifications_summary: Completed web development training.
-                  resume_url: https://files.example.edu/resumes/alex.pdf
+                type: object
+                properties:
+                  message:
+                    type: string
+                  role:
+                    type: string
+                    enum:
+                    - student
+                required:
+                - message
+                - role
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/applications:
+    get:
+      tags:
+      - Applications
+      summary: List own applications
+      operationId: get_student_applications
+      description: 'Access: Student. Includes application history and withdrawal timestamps.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StudentApplication'
+                  total:
+                    type: integer
+                    minimum: 0
+                  pending:
+                    type: integer
+                    minimum: 0
+                required:
+                - applications
+                - total
+                - pending
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/applications/{application_id}/withdraw:
+    patch:
+      tags:
+      - Applications
+      summary: Withdraw own application
+      operationId: withdraw_application
+      description: 'Access: Student. Only submitted, legacy pending, or under_review. Sets withdrawn_at and retains
+        history; no reapplication. Mutating requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  application:
+                    $ref: '#/components/schemas/ApplicationStatusResult'
+                required:
+                - message
+                - application
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Resource not found
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict with current resource state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
           content:
             application/json:
               schema:
@@ -809,27 +623,71 @@ paths:
       - name: application_id
         in: path
         required: true
-        description: Unique application id
         schema:
           type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-      description: Student may retrieve only their own application; approved active company may retrieve only applications
-        to opportunities it owns. Applicant qualifications included for the owning company.
-    patch:
+  /student/profile:
+    get:
       tags:
-      - Applications
-      summary: Update the status of an application
-      operationId: update_the_status_of_an_application
+      - Student
+      summary: Retrieve own qualifications profile
+      operationId: get_student_profile
+      description: 'Access: Student. '
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Successful request
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Application'
+                type: object
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/StudentProfile'
+                required:
+                - profile
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+      - Student
+      summary: Update own qualifications profile
+      operationId: update_student_profile
+      description: 'Access: Student. Student owns profile; role and verification cannot be self-assigned. Mutating
+        requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  profile:
+                    $ref: '#/components/schemas/StudentProfile'
+                required:
+                - message
+                - profile
         '400':
           description: Invalid request data
           content:
@@ -837,66 +695,193 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Resource not found
+          description: Resource not found or not accessible
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Invalid application status transition
+          description: Conflict with current resource state
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: INVALID_STATUS_TRANSITION
-                message: Accepted or rejected decisions cannot be changed.
-      description: 'Approved owning company only. Allowed transitions: submitted -> under_review; under_review ->
-        interview, accepted, rejected; interview -> accepted, rejected. accepted, rejected and withdrawn are terminal
-        and cannot be changed by normal API. Students cannot change review statuses.'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ApplicationUpdate'
-            example:
-              status: under_review
-      parameters:
-      - name: application_id
-        in: path
-        required: true
-        description: Unique application id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
+              $ref: '#/components/schemas/StudentProfileInput'
+  /company/dashboard:
+    get:
+      tags:
+      - Company
+      summary: Get company dashboard
+      operationId: company_dashboard
+      description: 'Access: Company. '
       security:
-      - bearerAuth: []
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  role:
+                    type: string
+                    enum:
+                    - company
+                required:
+                - message
+                - role
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /company/opportunities:
+    get:
+      tags:
+      - Opportunities
+      summary: List owned opportunities
+      operationId: company_opportunities
+      description: 'Access: Company. Excludes archived listings.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  opportunities:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Opportunity'
+                required:
+                - opportunities
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /company/profile:
+    get:
+      tags:
+      - Company
+      summary: Get own company profile
+      operationId: get_company_profile
+      description: 'Access: Company. Company identity comes from session; no company ID required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/CompanyProfile'
+                  logo:
+                    $ref: '#/components/schemas/NullableImageMetadata'
+                required:
+                - profile
+                - logo
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
     delete:
       tags:
-      - Applications
-      summary: Withdraw an application while preserving its history
-      operationId: withdraw_an_application
+      - Company
+      summary: Archive own company
+      operationId: archive_company_profile
+      description: 'Access: Company. Requires explicit confirmation. Disables account login, archives all owned
+        listings, preserves applications, clears session. Mutating requests require an allowed Origin header. Send
+        {"confirm": true}. This archives the account and listings; use only disposable test accounts.'
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Application marked withdrawn; history preserved.
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Application'
+                type: object
+                properties:
+                  message:
+                    type: string
+                  applications_preserved:
+                    type: boolean
+                required:
+                - message
+                - applications_preserved
         '400':
           description: Invalid request data
           content:
@@ -904,501 +889,1897 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '401':
-          description: Missing or invalid authentication
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Insufficient permissions
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Resource not found
+          description: Resource not found or not accessible
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Withdrawal no longer allowed
+          description: Conflict with current resource state
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-              example:
-                error: WITHDRAWAL_NOT_ALLOWED
-                message: Applications in interview or final status cannot be withdrawn.
-      description: Student owner only; logical withdrawal, not hard deletion. Allowed only when status is submitted
-        or under_review. Sets status=withdrawn and withdrawn_at timestamp; retains row and previous application
-        details. No reapplication to the same opportunity. Interview, accepted, rejected, and already withdrawn
-        applications cannot be withdrawn.
-      parameters:
-      - name: application_id
-        in: path
-        required: true
-        description: Unique application id
-        schema:
-          type: integer
-          minimum: 1
-        example: 12
-      security:
-      - bearerAuth: []
-  /companies/me:
-    get:
-      tags:
-      - Companies
-      summary: Retrieve the authenticated company’s own profile
-      operationId: getMyCompany
-      description: Uses the company account bearer token to find its owned company profile; no company ID needed.
-        A student account is forbidden.
-      security:
-      - bearerAuth: []
-      responses:
-        '200':
-          description: Owned company profile, including verification status
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Company'
-        '401':
-          description: Missing or invalid token
+        '500':
+          description: Handled database or processing error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '403':
-          description: Account is not a company
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: No active company profile found
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /students/me:
-    get:
-      tags:
-      - Profiles
-      summary: Get the authenticated student qualifications profile
-      operationId: getMyStudentProfile
-      description: Only student owner may retrieve their own qualifications and optional résumé URL.
-      security:
-      - bearerAuth: []
-      responses:
-        '200':
-          description: Student profile
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StudentProfile'
-        '401':
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Student role required
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    patch:
-      tags:
-      - Profiles
-      summary: Update student qualifications and résumé URL
-      operationId: updateMyStudentProfile
-      description: Student may update own course, year level, skills, qualifications summary and optional résumé
-        URL. Does not change verified email or role.
-      security:
-      - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/StudentProfileUpdate'
-            example:
-              course: BS Information Technology
-              year_level: 4
-              skills:
-              - Python
-              - SQL
-              qualifications_summary: Completed networking and web development coursework.
-              resume_url: https://files.example.edu/resumes/alex.pdf
+              $ref: '#/components/schemas/ArchiveInput'
+  /company/applications:
+    get:
+      tags:
+      - Applications
+      summary: List applications to owned opportunities
+      operationId: get_company_applications
+      description: Active company sees applications to its own opportunities, including archived listing history.
+        Withdrawn rows have student_email set to null. Approval is required for applicant detail access and status
+        changes, not for this list.
+      security:
+      - sessionCookie: []
       responses:
         '200':
-          description: Updated student profile
+          description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StudentProfile'
-        '400':
-          description: Invalid profile data
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                type: object
+                properties:
+                  applications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CompanyApplication'
+                  total:
+                    type: integer
+                    minimum: 0
+                  pending:
+                    type: integer
+                    minimum: 0
+                required:
+                - applications
+                - total
+                - pending
         '401':
-          description: Authentication required
+          description: Authentication required or invalid credentials
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: Student role required
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /applications/{application_id}:
+    patch:
+      tags:
+      - Applications
+      summary: Review application
+      operationId: update_application_status
+      description: 'Access: Company. Approved owner only. submitted or legacy pending -> under_review; under_review
+        -> interview, accepted or rejected; interview -> accepted or rejected. Terminal states cannot change. Mutating
+        requests require an allowed Origin header. A company can review applications from an archived opportunity
+        while the company itself remains active and approved.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  application:
+                    $ref: '#/components/schemas/ApplicationStatusResult'
+                required:
+                - message
+                - application
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflict with current resource state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: application_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationStatusInput'
+  /company/applications/{application_id}/student-profile:
+    get:
+      tags:
+      - Applications
+      summary: Get applicant qualifications
+      operationId: get_applicant_student_profile
+      description: Approved owning company only; withdrawn applications return 403. Student number and contact number
+        are not exposed by this endpoint.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile:
+                    $ref: '#/components/schemas/ApplicantProfile'
+                required:
+                - profile
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: application_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /company/applications/{application_id}/resume:
+    get:
+      tags:
+      - Applications
+      summary: Get applicant résumé information
+      operationId: get_applicant_resume
+      description: Approved owning company only; withdrawn applications return 403. Missing résumé metadata is null.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resume:
+                    $ref: '#/components/schemas/NullableResumeMetadata'
+                required:
+                - resume
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: application_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /company/applications/{application_id}/resume/download:
+    get:
+      tags:
+      - Applications
+      summary: Download applicant PDF résumé
+      operationId: download_applicant_resume
+      description: Approved owning company only; withdrawn applications return 403. Downloads a PDF attachment.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: application_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /company/applications/{application_id}/student-image:
+    get:
+      tags:
+      - Applications
+      summary: View applicant profile image
+      operationId: get_applicant_profile_image
+      description: Approved owning company only; withdrawn applications return 403. Returns WebP.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: application_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /student/profile/image:
+    get:
+      tags:
+      - Student
+      summary: Get student profile image metadata
+      operationId: get_student_profile_image
+      description: 'Access: Student. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  image:
+                    $ref: '#/components/schemas/NullableImageMetadata'
+                required:
+                - image
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+      - Student
+      summary: Upload or replace student profile image
+      operationId: upload_student_profile_image
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512 pixels
+        and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py, not included
+        in the review archive. Mutating requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  image:
+                    $ref: '#/components/schemas/ImageMetadata'
+                required:
+                - message
+                - image
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Upload too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported upload media type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+              required:
+              - image
+    delete:
+      tags:
+      - Student
+      summary: Delete student profile image
+      operationId: delete_student_profile_image
+      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/profile/image/view:
+    get:
+      tags:
+      - Student
+      summary: View student profile image
+      operationId: view_student_profile_image
+      description: 'Access: Student. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/resume:
+    get:
+      tags:
+      - Student
+      summary: Get student résumé metadata
+      operationId: get_student_resume
+      description: 'Access: Student. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resume:
+                    $ref: '#/components/schemas/NullableResumeMetadata'
+                required:
+                - resume
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+      - Student
+      summary: Upload or replace student résumé
+      operationId: upload_student_resume
+      description: Multipart field resume. One PDF, 1–30 pages, unencrypted, maximum 2 MiB file and 3 MiB request.
+        Valid PDF signature and readable content required. Replaces existing résumé. Mutating requests require an
+        allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  resume:
+                    $ref: '#/components/schemas/ResumeMetadata'
+                required:
+                - message
+                - resume
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Upload too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported upload media type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                resume:
+                  type: string
+                  format: binary
+              required:
+              - resume
+    delete:
+      tags:
+      - Student
+      summary: Delete student résumé
+      operationId: delete_student_resume
+      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /student/resume/download:
+    get:
+      tags:
+      - Student
+      summary: Download student résumé
+      operationId: download_student_resume
+      description: 'Access: Student. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /company/profile/logo:
+    get:
+      tags:
+      - Company
+      summary: Get company logo metadata
+      operationId: get_company_logo
+      description: 'Access: Company. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logo:
+                    $ref: '#/components/schemas/NullableImageMetadata'
+                required:
+                - logo
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags:
+      - Company
+      summary: Upload or replace company logo
+      operationId: upload_company_logo
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512 pixels
+        and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py, not included
+        in the review archive. Mutating requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  logo:
+                    $ref: '#/components/schemas/ImageMetadata'
+                required:
+                - message
+                - logo
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Upload too large
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '415':
+          description: Unsupported upload media type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+              required:
+              - image
+    delete:
+      tags:
+      - Company
+      summary: Delete company logo
+      operationId: delete_company_logo
+      description: 'Access: Company. Own resource only. Mutating requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /company/profile/logo/view:
+    get:
+      tags:
+      - Company
+      summary: View company logo
+      operationId: view_company_logo
+      description: 'Access: Company. Own resource only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /companies/{company_id}/logo:
+    get:
+      tags:
+      - Company
+      summary: View public company logo
+      operationId: get_public_company_logo
+      description: Public logo is available only for an approved active company with at least one eligible public
+        listing.
+      security: []
+      responses:
+        '200':
+          description: Success
+          content:
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Handled database or processing error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: company_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /admin/dashboard:
+    get:
+      tags:
+      - Administration
+      summary: Get administrator dashboard
+      operationId: admin_dashboard
+      description: 'Access: Admin. Administrator role required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  statistics:
+                    $ref: '#/components/schemas/AdminStatistics'
+                required:
+                - statistics
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/companies:
+    get:
+      tags:
+      - Administration
+      summary: Get administrator companies
+      operationId: admin_companies
+      description: 'Access: Admin. Administrator role required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  companies:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminCompany'
+                required:
+                - companies
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/students:
+    get:
+      tags:
+      - Administration
+      summary: Get administrator students
+      operationId: admin_students
+      description: 'Access: Admin. Administrator role required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  students:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminStudent'
+                required:
+                - students
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/opportunities:
+    get:
+      tags:
+      - Administration
+      summary: Get administrator opportunities
+      operationId: admin_opportunities
+      description: 'Access: Admin. Administrator role required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  opportunities:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminOpportunity'
+                required:
+                - opportunities
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/applications:
+    get:
+      tags:
+      - Administration
+      summary: Get administrator applications
+      operationId: admin_applications
+      description: 'Access: Admin. Administrator role required.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  applications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminApplication'
+                required:
+                - applications
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/companies/{company_id}/approval:
+    patch:
+      tags:
+      - Administration
+      summary: Approve or revoke company
+      operationId: admin_company_approval
+      description: Admin sets is_approved; archived companies cannot be approved. Each successful request creates
+        a notification, even if unchanged. Mutating requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  company:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      is_approved:
+                        type: boolean
+                    required:
+                    - id
+                    - is_approved
+                required:
+                - message
+                - company
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: company_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyApprovalInput'
+  /admin/students/{student_id}/verification:
+    patch:
+      tags:
+      - Administration
+      summary: Verify or revoke student
+      operationId: admin_student_verification
+      description: Admin sets is_verified. Each successful request creates a notification, even if unchanged. Mutating
+        requests require an allowed Origin header.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  student:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      is_verified:
+                        type: boolean
+                    required:
+                    - id
+                    - is_verified
+                required:
+                - message
+                - student
+        '400':
+          description: Invalid request data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: student_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentVerificationInput'
+  /notifications:
+    get:
+      tags:
+      - Notifications
+      summary: List own notifications
+      operationId: get_notifications
+      description: 'Access: Authenticated. Latest 50 notifications, newest first; own records only.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                required:
+                - notifications
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /notifications/unread-count:
+    get:
+      tags:
+      - Notifications
+      summary: Count own unread notifications
+      operationId: unread_notification_count
+      description: 'Access: Authenticated. Counts all unread records, including records outside the latest 50.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread_count:
+                    type: integer
+                    minimum: 0
+                required:
+                - unread_count
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /notifications/{notification_id}/read:
+    patch:
+      tags:
+      - Notifications
+      summary: Mark one notification read
+      operationId: read_notification
+      description: 'Access: Authenticated. Own record only. Repeated marking preserves the first read timestamp.
+        Mutating requests require an allowed Origin header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Resource not found or not accessible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: notification_id
+        in: path
+        required: true
+        schema:
+          type: integer
+  /notifications/read-all:
+    patch:
+      tags:
+      - Notifications
+      summary: Mark all own notifications read
+      operationId: read_all_notifications
+      description: 'Access: Authenticated. Does not affect other users. Mutating requests require an allowed Origin
+        header.'
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          description: Authentication required or invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Flask session cookie issued by login. Not a bearer token.
   schemas:
+    Message:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+      - message
     Error:
       type: object
-      required:
-      - error
-      - message
       properties:
         error:
           type: string
-          example: validation_error
-          description: Stable machine-readable error code such as DEADLINE_PASSED, OPPORTUNITY_CLOSED, DUPLICATE_APPLICATION,
-            INVALID_STATUS_TRANSITION, NOT_VERIFIED, COMPANY_NOT_APPROVED, or RESOURCE_ARCHIVED.
+        code:
+          type: string
+        current_status:
+          type: string
+        requested_status:
+          type: string
+        allowed_transitions:
+          type: array
+          items:
+            type: string
+      required:
+      - error
+    Health:
+      type: object
+      properties:
         message:
           type: string
-          example: Invalid request data
-    Message:
-      type: object
+        database:
+          type: string
+          enum:
+          - connected
+          - error
       required:
       - message
+      - database
+    Credentials:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+      required:
+      - email
+      - password
+    Registration:
+      type: object
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: Students require @my.xu.edu.ph. Manual administrator verification, not email ownership verification.
+        password:
+          type: string
+          format: password
+          minLength: 8
+        role:
+          type: string
+          enum:
+          - student
+          - company
+        company_name:
+          type: string
+          minLength: 1
+          description: Required when role is company.
+      required:
+      - full_name
+      - email
+      - password
+      - role
+    RegistrationResult:
+      type: object
       properties:
         message:
           type: string
-          example: Operation completed successfully
-    Credentials:
-      type: object
-      required:
-      - email
-      - password
-      properties:
-        email:
-          type: string
-          format: email
-          example: student@my.xu.edu.ph
-        password:
-          type: string
-          format: password
-          minLength: 8
-          example: ExamplePass123!
-    Registration:
-      type: object
-      required:
-      - name
-      - email
-      - password
-      - role
-      properties:
-        name:
-          type: string
-          example: Alex Student
-        email:
-          type: string
-          format: email
-          example: student@my.xu.edu.ph
-          description: Student registration requires an @my.xu.edu.ph address. Company registration uses an organizational
-            email and is pending administrator approval. Email ownership verification required.
-        password:
-          type: string
-          format: password
-          minLength: 8
-          example: ExamplePass123!
-        role:
-          type: string
-          enum:
-          - student
-          - company
-          example: student
-    User:
-      type: object
-      required:
-      - user_id
-      - name
-      - email
-      - role
-      properties:
         user_id:
           type: integer
-          example: 5
-        name:
-          type: string
-          example: Alex Student
-        email:
-          type: string
-          format: email
-          example: student@my.xu.edu.ph
         role:
           type: string
           enum:
           - student
           - company
-          example: student
-        verification_status:
+        verified:
+          type: boolean
+      required:
+      - message
+      - user_id
+      - role
+      - verified
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        full_name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
           type: string
           enum:
-          - pending
-          - verified
-          - rejected
-          description: XU student must verify ownership of an @my.xu.edu.ph address before applying; company account
-            remains pending until approved by administrator.
-          example: verified
-    ProfileUpdate:
-      type: object
-      minProperties: 1
-      properties:
-        name:
-          type: string
-          example: Alex D. Student
-        email:
-          type: string
-          format: email
-          example: student@my.xu.edu.ph
-    AuthResponse:
-      type: object
+          - student
+          - company
+          - admin
+        is_verified:
+          type: boolean
       required:
-      - access_token
-      - user
-      properties:
-        access_token:
-          type: string
-          example: eyJhbGciOiJIUzI1NiJ9.example.signature
-        token_type:
-          type: string
-          example: Bearer
-        user:
-          $ref: '#/components/schemas/User'
-    Company:
-      type: object
-      required:
-      - company_id
-      - owner_user_id
-      - company_name
-      - address
+      - id
+      - full_name
       - email
-      properties:
-        company_id:
-          type: integer
-          example: 3
-        owner_user_id:
-          type: integer
-          example: 9
-        company_name:
-          type: string
-          example: ABC Technology
-        address:
-          type: string
-          example: Cagayan de Oro City
-        email:
-          type: string
-          format: email
-          example: hr@abctech.example
-        contact_info:
-          type: string
-          example: 09170000000
-        verification_status:
-          type: string
-          enum:
-          - pending
-          - approved
-          - rejected
-          - suspended
-          description: Only approved companies can create or edit open opportunity listings.
-          example: approved
-        deleted_at:
-          type: string
-          format: date-time
-          nullable: true
-          description: Archive timestamp; null for active companies.
-    CompanyCreate:
-      type: object
-      required:
-      - company_name
-      - address
-      - email
-      properties:
-        company_name:
-          type: string
-          example: ABC Technology
-        address:
-          type: string
-          example: Cagayan de Oro City
-        email:
-          type: string
-          format: email
-          example: hr@abctech.example
-        contact_info:
-          type: string
-          example: 09170000000
-    CompanyUpdate:
-      type: object
-      minProperties: 1
-      properties:
-        company_name:
-          type: string
-          example: ABC Technology Inc.
-        address:
-          type: string
-          example: Cagayan de Oro City
-        email:
-          type: string
-          format: email
-          example: hr@abctech.example
-        contact_info:
-          type: string
-          example: 09170000000
+      - role
+      - is_verified
     OpportunityCreate:
       type: object
-      required:
-      - title
-      - opportunity_type
-      - description
-      - location
-      - deadline
       properties:
         title:
           type: string
-          example: IT Intern
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
         opportunity_type:
           type: string
           enum:
+          - job
           - internship
           - ojt
-          - part_time
-          - training
-          - entry_level
-          example: internship
-        description:
-          type: string
-          example: Assist the IT support team.
         location:
           type: string
-          example: Cagayan de Oro City
+          nullable: true
         deadline:
           type: string
           format: date
-          example: '2026-12-15'
-    OpportunityUpdate:
-      type: object
-      minProperties: 1
-      properties:
-        title:
-          type: string
-          example: Junior IT Intern
-        opportunity_type:
-          type: string
-          enum:
-          - internship
-          - ojt
-          - part_time
-          - training
-          - entry_level
-        description:
-          type: string
-        location:
-          type: string
-        deadline:
-          type: string
-          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
         status:
           type: string
           enum:
           - open
           - closed
-          example: open
-    Opportunity:
-      allOf:
-      - $ref: '#/components/schemas/OpportunityCreate'
-      - type: object
-        required:
-        - opportunity_id
-        - company_id
-        - status
-        properties:
-          opportunity_id:
-            type: integer
-            example: 12
-          company_id:
-            type: integer
-            example: 3
-          status:
-            type: string
-            enum:
-            - open
-            - closed
-            example: open
-          deleted_at:
-            type: string
-            format: date-time
-            nullable: true
-            description: Soft-delete timestamp; archived opportunities are not returned in public listings.
-    ApplicationCreate:
-      type: object
       required:
-      - opportunity_id
-      properties:
-        opportunity_id:
-          type: integer
-          example: 12
-          description: Must refer to a non-archived, open opportunity with deadline >= current local date and an
-            approved, active company.
-      description: Student identity is derived from bearer token; student must be XU-verified. Server sets submitted
-        status and application timestamp.
-    ApplicationUpdate:
+      - title
+      - description
+      - opportunity_type
+      additionalProperties: false
+    OpportunityUpdate:
       type: object
-      required:
-      - status
       properties:
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
+        opportunity_type:
+          type: string
+          enum:
+          - job
+          - internship
+          - ojt
+        location:
+          type: string
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
         status:
           type: string
           enum:
+          - open
+          - closed
+      minProperties: 1
+      additionalProperties: false
+    Opportunity:
+      type: object
+      properties:
+        id:
+          type: integer
+        company_id:
+          type: integer
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
+        opportunity_type:
+          type: string
+          enum:
+          - job
+          - internship
+          - ojt
+        location:
+          type: string
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
+        status:
+          type: string
+          enum:
+          - open
+          - closed
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        deleted_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - id
+      - company_id
+      - title
+      - description
+      - opportunity_type
+      - location
+      - deadline
+      - status
+      - created_at
+      - deleted_at
+    PublicOpportunity:
+      type: object
+      properties:
+        id:
+          type: integer
+        company_id:
+          type: integer
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
+        opportunity_type:
+          type: string
+          enum:
+          - job
+          - internship
+          - ojt
+        location:
+          type: string
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
+        status:
+          type: string
+          enum:
+          - open
+          - closed
+        company_name:
+          type: string
+        has_logo:
+          type: integer
+          enum:
+          - 0
+          - 1
+      required:
+      - id
+      - company_id
+      - title
+      - description
+      - opportunity_type
+      - location
+      - deadline
+      - status
+      - company_name
+      - has_logo
+    OpportunityDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        company_id:
+          type: integer
+        title:
+          type: string
+          minLength: 1
+        description:
+          type: string
+          minLength: 1
+        opportunity_type:
+          type: string
+          enum:
+          - job
+          - internship
+          - ojt
+        location:
+          type: string
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
+        status:
+          type: string
+          enum:
+          - open
+          - closed
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        deleted_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        company_name:
+          type: string
+      required:
+      - id
+      - company_id
+      - title
+      - description
+      - opportunity_type
+      - location
+      - deadline
+      - status
+      - created_at
+      - deleted_at
+      - company_name
+    ApplicationCreated:
+      type: object
+      properties:
+        id:
+          type: integer
+        student_id:
+          type: integer
+        opportunity_id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - submitted
+          - pending
           - under_review
           - interview
           - accepted
           - rejected
-          example: under_review
-          description: Company owner only. submitted -> under_review; under_review -> interview/accepted/rejected;
-            interview -> accepted/rejected. No reopening or changing accepted/rejected decisions.
-    Application:
-      type: object
+          - withdrawn
       required:
-      - application_id
-      - user_id
+      - id
+      - student_id
       - opportunity_id
-      - date_applied
       - status
+    ApplicationStatusResult:
+      type: object
       properties:
-        application_id:
+        id:
           type: integer
-          example: 25
-        user_id:
+        status:
+          type: string
+          enum:
+          - submitted
+          - pending
+          - under_review
+          - interview
+          - accepted
+          - rejected
+          - withdrawn
+      required:
+      - id
+      - status
+    StudentApplication:
+      type: object
+      properties:
+        id:
           type: integer
-          example: 5
+        student_id:
+          type: integer
         opportunity_id:
           type: integer
-          example: 12
-        date_applied:
+        status:
           type: string
-          format: date-time
-          example: '2026-11-13T10:00:00+08:00'
+          enum:
+          - submitted
+          - pending
+          - under_review
+          - interview
+          - accepted
+          - rejected
+          - withdrawn
+        applied_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        withdrawn_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        title:
+          type: string
+        opportunity_type:
+          type: string
+        location:
+          type: string
+          nullable: true
+        company_name:
+          type: string
+      required:
+      - id
+      - student_id
+      - opportunity_id
+      - status
+      - applied_at
+      - withdrawn_at
+      - title
+      - opportunity_type
+      - location
+      - company_name
+    CompanyApplication:
+      type: object
+      properties:
+        id:
+          type: integer
+        student_id:
+          type: integer
+        opportunity_id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - submitted
+          - pending
+          - under_review
+          - interview
+          - accepted
+          - rejected
+          - withdrawn
+        applied_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        withdrawn_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        student_name:
+          type: string
+        student_email:
+          type: string
+          format: email
+          nullable: true
+        opportunity_title:
+          type: string
+      required:
+      - id
+      - student_id
+      - opportunity_id
+      - status
+      - applied_at
+      - withdrawn_at
+      - student_name
+      - student_email
+      - opportunity_title
+    ApplicationStatusInput:
+      type: object
+      properties:
         status:
           type: string
           enum:
@@ -1407,94 +2788,549 @@ components:
           - interview
           - accepted
           - rejected
-          - withdrawn
-          example: submitted
-          description: Submitted -> under_review -> interview -> accepted/rejected. under_review may go directly
-            to accepted/rejected. Student may withdraw only from submitted or under_review. Accepted, rejected,
-            and withdrawn are terminal.
-        withdrawn_at:
+          description: The server rejects invalid transitions. submitted is not a reachable target under current
+            rules.
+      required:
+      - status
+    StudentProfileInput:
+      type: object
+      properties:
+        student_number:
           type: string
-          format: date-time
           nullable: true
-          description: Set on withdrawal; record retained for audit/history.
-        applicant:
-          $ref: '#/components/schemas/StudentProfile'
-      description: Applicant details are visible only to the applicant and the approved company owning the referenced
-        opportunity; never expose unrelated student records.
-    OpportunityList:
-      type: array
-      items:
-        $ref: '#/components/schemas/Opportunity'
-    ApplicationList:
-      type: array
-      items:
-        $ref: '#/components/schemas/Application'
+          maxLength: 30
+        college:
+          type: string
+          nullable: true
+          maxLength: 150
+        degree_program:
+          type: string
+          nullable: true
+          maxLength: 150
+        contact_number:
+          type: string
+          nullable: true
+          maxLength: 30
+        bio:
+          type: string
+          nullable: true
+          maxLength: 2000
+        skills:
+          type: string
+          nullable: true
+          maxLength: 2000
+        qualifications:
+          type: string
+          nullable: true
+          maxLength: 3000
+        year_level:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 6
+      minProperties: 1
+      additionalProperties: false
     StudentProfile:
       type: object
-      description: Student profile fields used for applications. Visible to the student and to companies owning
-        an opportunity to which the student applied; not public.
-      required:
-      - user_id
-      - name
-      - email
       properties:
         user_id:
           type: integer
-          example: 5
-        name:
+        full_name:
           type: string
-          example: Alex Student
         email:
           type: string
-          format: email
-          example: alex@my.xu.edu.ph
-        course:
+        is_verified:
+          type: boolean
+        student_number:
           type: string
-          example: BS Information Technology
+          nullable: true
+          maxLength: 30
+        college:
+          type: string
+          nullable: true
+          maxLength: 150
+        degree_program:
+          type: string
+          nullable: true
+          maxLength: 150
+        contact_number:
+          type: string
+          nullable: true
+          maxLength: 30
+        bio:
+          type: string
+          nullable: true
+          maxLength: 2000
+        skills:
+          type: string
+          nullable: true
+          maxLength: 2000
+        qualifications:
+          type: string
+          nullable: true
+          maxLength: 3000
         year_level:
           type: integer
-          minimum: 1
-          example: 4
-        skills:
-          type: array
-          items:
-            type: string
-          example:
-          - Python
-          - SQL
-        qualifications_summary:
-          type: string
-          example: Completed web development training and database coursework.
-        resume_url:
-          type: string
-          format: uri
           nullable: true
-          description: Optional link to an uploaded résumé; authorization must be checked before access.
-          example: https://files.example.edu/resumes/alex.pdf
-    StudentProfileUpdate:
+          minimum: 1
+          maximum: 6
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - user_id
+      - full_name
+      - email
+      - is_verified
+      - student_number
+      - college
+      - degree_program
+      - contact_number
+      - bio
+      - skills
+      - qualifications
+      - year_level
+      - updated_at
+    ApplicantProfile:
       type: object
-      minProperties: 1
       properties:
-        course:
+        application_id:
+          type: integer
+        application_status:
           type: string
-          example: BS Information Technology
+          enum:
+          - submitted
+          - pending
+          - under_review
+          - interview
+          - accepted
+          - rejected
+          - withdrawn
+        full_name:
+          type: string
+        email:
+          type: string
+        is_verified:
+          type: boolean
+        opportunity_title:
+          type: string
+        college:
+          type: string
+          nullable: true
+          maxLength: 150
+        degree_program:
+          type: string
+          nullable: true
+          maxLength: 150
+        bio:
+          type: string
+          nullable: true
+          maxLength: 2000
+        skills:
+          type: string
+          nullable: true
+          maxLength: 2000
+        qualifications:
+          type: string
+          nullable: true
+          maxLength: 3000
         year_level:
           type: integer
-          minimum: 1
-          example: 4
-        skills:
-          type: array
-          items:
-            type: string
-          example:
-          - Python
-          - SQL
-        qualifications_summary:
-          type: string
-          example: Completed web development training and database coursework.
-        resume_url:
-          type: string
-          format: uri
           nullable: true
-          description: Optional link to an uploaded résumé; authorization must be checked before access.
-          example: https://files.example.edu/resumes/alex.pdf
+          minimum: 1
+          maximum: 6
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - application_id
+      - application_status
+      - full_name
+      - email
+      - is_verified
+      - opportunity_title
+      - college
+      - degree_program
+      - bio
+      - skills
+      - qualifications
+      - year_level
+      - updated_at
+    ResumeMetadata:
+      type: object
+      properties:
+        file_name:
+          type: string
+        mime_type:
+          type: string
+          enum:
+          - application/pdf
+        file_size:
+          type: integer
+          minimum: 1
+          maximum: 2097152
+        uploaded_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - file_name
+      - mime_type
+      - file_size
+      - uploaded_at
+      - updated_at
+    NullableResumeMetadata:
+      type: object
+      properties:
+        file_name:
+          type: string
+        mime_type:
+          type: string
+          enum:
+          - application/pdf
+        file_size:
+          type: integer
+          minimum: 1
+          maximum: 2097152
+        uploaded_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - file_name
+      - mime_type
+      - file_size
+      - uploaded_at
+      - updated_at
+      nullable: true
+    ImageMetadata:
+      type: object
+      properties:
+        mime_type:
+          type: string
+          enum:
+          - image/webp
+        file_size:
+          type: integer
+          minimum: 1
+          maximum: 2097152
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - mime_type
+      - file_size
+      - width
+      - height
+      - updated_at
+    NullableImageMetadata:
+      type: object
+      properties:
+        mime_type:
+          type: string
+          enum:
+          - image/webp
+        file_size:
+          type: integer
+          minimum: 1
+          maximum: 2097152
+        width:
+          type: integer
+          minimum: 1
+          maximum: 512
+        height:
+          type: integer
+          minimum: 1
+          maximum: 512
+        updated_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - mime_type
+      - file_size
+      - width
+      - height
+      - updated_at
+      nullable: true
+    CompanyProfile:
+      type: object
+      properties:
+        id:
+          type: integer
+        company_name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        is_approved:
+          type: boolean
+        representative_name:
+          type: string
+        email:
+          type: string
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - id
+      - company_name
+      - description
+      - is_approved
+      - representative_name
+      - email
+      - created_at
+    CompanyApprovalInput:
+      type: object
+      properties:
+        is_approved:
+          type: boolean
+      required:
+      - is_approved
+    StudentVerificationInput:
+      type: object
+      properties:
+        is_verified:
+          type: boolean
+      required:
+      - is_verified
+    ArchiveInput:
+      type: object
+      properties:
+        confirm:
+          type: boolean
+          enum:
+          - true
+      required:
+      - confirm
+    Notification:
+      type: object
+      properties:
+        id:
+          type: integer
+        notification_type:
+          type: string
+          enum:
+          - new_application
+          - application_status
+          - application_withdrawn
+          - student_verification
+          - company_approval
+        title:
+          type: string
+        message:
+          type: string
+        is_read:
+          type: integer
+          enum:
+          - 0
+          - 1
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        read_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - id
+      - notification_type
+      - title
+      - message
+      - is_read
+      - created_at
+      - read_at
+    AdminStatistics:
+      type: object
+      properties:
+        total_students:
+          type: integer
+          minimum: 0
+        verified_students:
+          type: integer
+          minimum: 0
+        total_companies:
+          type: integer
+          minimum: 0
+        approved_companies:
+          type: integer
+          minimum: 0
+        pending_companies:
+          type: integer
+          minimum: 0
+        total_opportunities:
+          type: integer
+          minimum: 0
+        open_opportunities:
+          type: integer
+          minimum: 0
+        total_applications:
+          type: integer
+          minimum: 0
+      required:
+      - total_students
+      - verified_students
+      - total_companies
+      - approved_companies
+      - pending_companies
+      - total_opportunities
+      - open_opportunities
+      - total_applications
+    AdminCompany:
+      type: object
+      properties:
+        id:
+          type: integer
+        company_name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        is_approved:
+          type: integer
+          enum:
+          - 0
+          - 1
+        full_name:
+          type: string
+        email:
+          type: string
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - id
+      - company_name
+      - description
+      - is_approved
+      - full_name
+      - email
+      - created_at
+    AdminStudent:
+      type: object
+      properties:
+        id:
+          type: integer
+        full_name:
+          type: string
+        email:
+          type: string
+        is_verified:
+          type: integer
+          enum:
+          - 0
+          - 1
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+      required:
+      - id
+      - full_name
+      - email
+      - is_verified
+      - created_at
+    AdminOpportunity:
+      type: object
+      properties:
+        id:
+          type: integer
+        title:
+          type: string
+          minLength: 1
+        opportunity_type:
+          type: string
+          enum:
+          - job
+          - internship
+          - ojt
+        location:
+          type: string
+          nullable: true
+        deadline:
+          type: string
+          format: date
+          nullable: true
+          description: YYYY-MM-DD, not in the past in Asia/Manila; null means no deadline.
+        status:
+          type: string
+          enum:
+          - open
+          - closed
+        created_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        company_name:
+          type: string
+      required:
+      - id
+      - title
+      - opportunity_type
+      - location
+      - deadline
+      - status
+      - created_at
+      - company_name
+    AdminApplication:
+      type: object
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+          enum:
+          - submitted
+          - pending
+          - under_review
+          - interview
+          - accepted
+          - rejected
+          - withdrawn
+        applied_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        withdrawn_at:
+          type: string
+          nullable: true
+          description: Database timestamp; serialization varies by database driver.
+        student_name:
+          type: string
+        student_email:
+          type: string
+        opportunity_title:
+          type: string
+        company_name:
+          type: string
+      required:
+      - id
+      - status
+      - applied_at
+      - withdrawn_at
+      - student_name
+      - student_email
+      - opportunity_title
+      - company_name

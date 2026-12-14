@@ -462,7 +462,7 @@ def register():
     if (
         len(email) > 254
         or not re.fullmatch(
-            r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+",
+            r"[^@\s]+@[^@\s]+\.[^@\s]+",
             email
         )
     ):
