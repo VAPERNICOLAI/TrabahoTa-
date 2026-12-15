@@ -245,6 +245,45 @@ def init_db():
             ON notifications (user_id, is_read, id)
         """)
 
+        # TABLE 10: ADMIN ACTIVITY AND AUDIT LOGS
+        connection.execute(f"""
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id {primary_key},
+                actor_user_id INTEGER,
+                actor_role TEXT NOT NULL DEFAULT 'anonymous'
+                    CHECK (
+                        actor_role IN (
+                            'student', 'company',
+                            'admin', 'anonymous', 'system'
+                        )
+                    ),
+                action TEXT NOT NULL,
+                resource_type TEXT NOT NULL,
+                resource_id INTEGER,
+                outcome TEXT NOT NULL CHECK (
+                    outcome IN ('success', 'failure', 'denied')
+                ),
+                details TEXT,
+                created_at TIMESTAMP NOT NULL
+                    DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_created
+            ON audit_logs (created_at DESC, id DESC)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_actor
+            ON audit_logs (actor_user_id, id DESC)
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_action
+            ON audit_logs (action, outcome, id DESC)
+        """)
+
         connection.commit()
 
     except Exception:

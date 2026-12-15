@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin Dashboard | TrabahoTa!</title>
     <link rel="stylesheet" href="css/admin-dashboard.css">
+    <link rel="stylesheet" href="css/admin-audit.css">
     <script src="js/admin-dashboard.js" defer></script>
+    <script src="js/admin-audit.js" defer></script>
 </head>
 <body>
 
@@ -52,6 +54,10 @@
 
                 <button class="nav-item" data-page="applications">
                     Applications
+                </button>
+
+                <button class="nav-item" data-page="audit">
+                    Activity &amp; Audit Logs
                 </button>
             </nav>
 
@@ -302,6 +308,213 @@
                 </div>
             </section>
 
+
+
+            <!-- ADMIN ACTIVITY AND AUDIT LOGS -->
+            <section id="audit-page" class="page-section" hidden>
+
+                <div class="audit-banner">
+                    <span class="audit-eyebrow">
+                        SECURITY &amp; ACCOUNTABILITY
+                    </span>
+
+                    <h2>Activity &amp; Audit Logs</h2>
+
+                    <p>
+                        Monitor authentication history,
+                        administrative actions and system activity.
+                        Audit records are read-only.
+                    </p>
+                </div>
+
+                <div class="audit-stats">
+                    <article class="audit-stat">
+                        <span>Total Recorded Events</span>
+                        <strong id="audit-total">—</strong>
+                    </article>
+
+                    <article class="audit-stat audit-stat-success">
+                        <span>Successful Logins</span>
+                        <strong id="audit-login-success">—</strong>
+                    </article>
+
+                    <article class="audit-stat audit-stat-danger">
+                        <span>Failed Logins</span>
+                        <strong id="audit-login-failed">—</strong>
+                    </article>
+
+                    <article class="audit-stat audit-stat-warning">
+                        <span>Access Denied</span>
+                        <strong id="audit-access-denied">—</strong>
+                    </article>
+                </div>
+
+                <div class="panel audit-panel">
+
+                    <div class="panel-header">
+                        <div>
+                            <h2>System Activity Records</h2>
+                            <p class="audit-subtitle">
+                                All timestamps are displayed in
+                                Philippine Standard Time (UTC+8).
+                            </p>
+                        </div>
+
+                        <button id="audit-refresh"
+                                type="button"
+                                class="primary">
+                            Refresh Records
+                        </button>
+                    </div>
+
+                    <div class="audit-filter-grid">
+
+                        <label class="audit-field">
+                            <span>Search Activity</span>
+
+                            <input id="audit-search"
+                                   type="search"
+                                   maxlength="100"
+                                   placeholder="Name, action or description">
+                        </label>
+
+                        <label class="audit-field">
+                            <span>Actor Role</span>
+
+                            <select id="audit-role">
+                                <option value="">All Roles</option>
+                                <option value="student">Student</option>
+                                <option value="company">Company</option>
+                                <option value="admin">Administrator</option>
+                                <option value="anonymous">Anonymous</option>
+                                <option value="system">System</option>
+                            </select>
+                        </label>
+
+                        <label class="audit-field">
+                            <span>Activity Type</span>
+
+                            <select id="audit-action">
+                                <option value="">All Activities</option>
+                            </select>
+                        </label>
+
+                        <label class="audit-field">
+                            <span>Outcome</span>
+
+                            <select id="audit-outcome">
+                                <option value="">All Outcomes</option>
+                                <option value="success">Success</option>
+                                <option value="failure">Failure</option>
+                                <option value="denied">Denied</option>
+                            </select>
+                        </label>
+
+                    </div>
+
+                    <div class="audit-toolbar">
+
+                        <button id="audit-reset"
+                                type="button"
+                                class="secondary">
+                            Reset Filters
+                        </button>
+
+                        <label class="audit-auto-refresh">
+                            <input type="checkbox"
+                                   id="audit-auto-refresh"
+                                   checked>
+                            Auto-refresh every 30 seconds
+                        </label>
+
+                        <span id="audit-last-refresh"
+                              class="audit-muted">
+                            Not yet refreshed
+                        </span>
+
+                    </div>
+
+                    <p id="audit-message"
+                       role="status"
+                       aria-live="polite"
+                       hidden>
+                    </p>
+
+                    <div class="table-wrapper">
+                        <table class="audit-table">
+
+                            <caption class="audit-sr-only">
+                                Administrative system activity records
+                            </caption>
+
+                            <thead>
+                                <tr>
+                                    <th scope="col">ID</th>
+                                    <th scope="col">Date &amp; Time</th>
+                                    <th scope="col">Actor</th>
+                                    <th scope="col">Role</th>
+                                    <th scope="col">Activity</th>
+                                    <th scope="col">Resource</th>
+                                    <th scope="col">Outcome</th>
+                                    <th scope="col">Description</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="audit-body">
+                                <tr>
+                                    <td colspan="8"
+                                        class="empty-state">
+                                        Loading audit records...
+                                    </td>
+                                </tr>
+                            </tbody>
+
+                        </table>
+                    </div>
+
+                    <div class="audit-pagination">
+
+                        <span id="audit-record-count">
+                            No records loaded
+                        </span>
+
+                        <div class="audit-pagination-buttons">
+
+                            <button id="audit-previous"
+                                    class="secondary"
+                                    type="button"
+                                    disabled>
+                                Previous
+                            </button>
+
+                            <span id="audit-page-number">
+                                Page 1
+                            </span>
+
+                            <button id="audit-next"
+                                    class="secondary"
+                                    type="button"
+                                    disabled>
+                                Next
+                            </button>
+
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="audit-security-note">
+                    <strong>Privacy and Security Notice</strong>
+
+                    <p>
+                        Audit records do not contain passwords,
+                        attempted email addresses, session tokens,
+                        uploaded documents or private profile contents.
+                        Access is restricted to authorized administrators.
+                    </p>
+                </div>
+
+            </section>
 
         </main>
     </div>

@@ -160,6 +160,12 @@ def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
+            record_authentication_audit(
+                "ACCESS_DENIED",
+                outcome="denied",
+                resource_type="api",
+            )
+
             return jsonify({
                 "error": "Authentication required"
             }), 401
@@ -174,6 +180,12 @@ def role_required(required_role):
         @wraps(view)
         def wrapped(*args, **kwargs):
             if "user_id" not in session:
+                record_authentication_audit(
+                    "ACCESS_DENIED",
+                    outcome="denied",
+                    resource_type="api",
+                )
+
                 return jsonify({
                     "error": "Authentication required"
                 }), 401
@@ -196,14 +208,31 @@ def role_required(required_role):
 
             if user is None:
                 session.clear()
+
+                record_authentication_audit(
+                    "ACCESS_DENIED",
+                    outcome="denied",
+                    resource_type="api",
+                )
+
                 return jsonify({
                     "error": "Session is no longer valid"
                 }), 401
 
             if user["role"] != required_role:
+                record_authentication_audit(
+                    "ACCESS_DENIED",
+                    actor_user_id=session["user_id"],
+                    actor_role=user["role"],
+                    outcome="denied",
+                    resource_type="api",
+                )
+
                 return jsonify({
                     "error": "Access denied"
                 }), 403
+
+            session["role"] = user["role"]
 
             return view(*args, **kwargs)
 
@@ -510,6 +539,15 @@ def register():
                 VALUES (?, ?)
             """, (user_id, company_name.strip()))
 
+        create_audit_log(
+            connection,
+            action="REGISTER",
+            resource_type="user",
+            actor_user_id=user_id,
+            actor_role=role,
+            resource_id=user_id,
+        )
+
         connection.commit()
 
         return jsonify({
@@ -539,6 +577,11 @@ def login():
     data = request.get_json(silent=True)
 
     if not isinstance(data, dict):
+        record_authentication_audit(
+            "LOGIN_FAILED",
+            outcome="failure"
+        )
+
         return jsonify({
             "error": "A JSON object is required"
         }), 400
@@ -547,6 +590,11 @@ def login():
     password = data.get("password")
 
     if not isinstance(email, str) or not isinstance(password, str):
+        record_authentication_audit(
+            "LOGIN_FAILED",
+            outcome="failure"
+        )
+
         return jsonify({
             "error": "Email and password are required"
         }), 400
@@ -554,6 +602,11 @@ def login():
     email = email.strip().lower()
 
     if not email or not password:
+        record_authentication_audit(
+            "LOGIN_FAILED",
+            outcome="failure"
+        )
+
         return jsonify({
             "error": "Email and password are required"
         }), 400
@@ -581,6 +634,13 @@ def login():
         if user is None or not check_password_hash(
             user["password_hash"], password
         ):
+            connection.rollback()
+
+            record_authentication_audit(
+                "LOGIN_FAILED",
+                outcome="failure"
+            )
+
             return jsonify({
                 "error": "Invalid email or password"
             }), 401
@@ -589,6 +649,14 @@ def login():
         session.permanent = True
         session["user_id"] = user["id"]
         session["role"] = user["role"]
+
+        connection.rollback()
+
+        record_authentication_audit(
+            "LOGIN_SUCCESS",
+            actor_user_id=user["id"],
+            actor_role=user["role"],
+        )
 
         return jsonify({
             "message": "Login successful",
@@ -653,7 +721,16 @@ def current_user():
 @app.route("/api/auth/logout", methods=["POST"])
 @login_required
 def logout():
+    actor_user_id = session.get("user_id")
+    actor_role = session.get("role", "anonymous")
+
     session.clear()
+
+    record_authentication_audit(
+        "LOGOUT",
+        actor_user_id=actor_user_id,
+        actor_role=actor_role,
+    )
 
     return jsonify({
         "message": "Logged out successfully"
@@ -736,6 +813,15 @@ def create_opportunity():
         ))
 
         opportunity_id = inserted_id
+        create_audit_log(
+            connection,
+            action="OPPORTUNITY_CREATE",
+            resource_type="opportunity",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=opportunity_id,
+        )
+
         connection.commit()
 
         opportunity = execute_query(connection, """
@@ -891,7 +977,7 @@ def update_opportunity(opportunity_id):
         if error:
             return jsonify({"error": error}), 400
 
-        execute_query(connection, """
+        cursor = execute_query(connection, """
             UPDATE opportunities
             SET
                 title = ?,
@@ -913,6 +999,21 @@ def update_opportunity(opportunity_id):
             opportunity_id,
             company["id"]
         ))
+
+        if cursor.rowcount != 1:
+            connection.rollback()
+            return jsonify({
+                "error": "Opportunity changed or was archived. Refresh and try again."
+            }), 409
+
+        create_audit_log(
+            connection,
+            action="OPPORTUNITY_UPDATE",
+            resource_type="opportunity",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=opportunity_id,
+        )
 
         connection.commit()
 
@@ -974,6 +1075,15 @@ def delete_opportunity(opportunity_id):
         if cursor.rowcount != 1:
             connection.rollback()
             return jsonify({"error": "Opportunity already archived"}), 409
+
+        create_audit_log(
+            connection,
+            action="OPPORTUNITY_ARCHIVE",
+            resource_type="opportunity",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=opportunity_id,
+        )
 
         connection.commit()
         return "", 204
@@ -1098,6 +1208,15 @@ def apply_for_opportunity(opportunity_id):
                 "New Application",
                 "A student submitted a new application to your opportunity."
             )
+
+        create_audit_log(
+            connection,
+            action="APPLICATION_SUBMIT",
+            resource_type="application",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=inserted_id,
+        )
 
         connection.commit()
 
@@ -1395,6 +1514,15 @@ def update_application_status(application_id):
                 status.replace("_", " ").title() + "."
             )
 
+        create_audit_log(
+            connection,
+            action="APPLICATION_STATUS_UPDATE",
+            resource_type="application",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=application_id,
+        )
+
         connection.commit()
 
         return jsonify({
@@ -1576,6 +1704,15 @@ def admin_company_approval(company_id):
                 "Your company approval has been revoked."
             )
 
+        create_audit_log(
+            connection,
+            action="COMPANY_APPROVAL",
+            resource_type="company",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=company_id,
+        )
+
         connection.commit()
 
 
@@ -1677,6 +1814,15 @@ def admin_student_verification(student_id):
             "Your student account has been verified."
             if verified else
             "Your student verification has been revoked."
+        )
+
+        create_audit_log(
+            connection,
+            action="STUDENT_VERIFICATION",
+            resource_type="student",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=student_id,
         )
 
         connection.commit()
@@ -1946,6 +2092,15 @@ def update_student_profile():
 
         result = serialize_row(profile)
         result["is_verified"] = bool(result["is_verified"])
+
+        create_audit_log(
+            connection,
+            action="PROFILE_UPDATE",
+            resource_type="profile",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=user_id,
+        )
 
         connection.commit()
 
@@ -2264,6 +2419,15 @@ def upload_student_resume():
             user_id
         )
 
+        create_audit_log(
+            connection,
+            action="RESUME_UPLOAD",
+            resource_type="resume",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=user_id,
+        )
+
         connection.commit()
 
         return jsonify({
@@ -2333,6 +2497,15 @@ def delete_student_resume():
             return jsonify({
                 "error": "Resume not found"
             }), 404
+
+        create_audit_log(
+            connection,
+            action="RESUME_DELETE",
+            resource_type="resume",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=session["user_id"],
+        )
 
         connection.commit()
 
@@ -2560,6 +2733,15 @@ def withdraw_application(application_id):
                 "A student has withdrawn an application."
             )
 
+        create_audit_log(
+            connection,
+            action="APPLICATION_WITHDRAW",
+            resource_type="application",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=application_id,
+        )
+
         connection.commit()
 
         return jsonify({
@@ -2766,6 +2948,15 @@ def upload_student_profile_image():
             session["user_id"]
         )
 
+        create_audit_log(
+            connection,
+            action="PROFILE_IMAGE_UPLOAD",
+            resource_type="profile_image",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=session["user_id"],
+        )
+
         connection.commit()
 
         return jsonify({
@@ -2849,6 +3040,15 @@ def delete_student_profile_image():
             return jsonify({
                 "error": "Profile picture not found."
             }), 404
+
+        create_audit_log(
+            connection,
+            action="PROFILE_IMAGE_DELETE",
+            resource_type="profile_image",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=session["user_id"],
+        )
 
         connection.commit()
 
@@ -3058,6 +3258,15 @@ def upload_company_logo():
             company["id"]
         )
 
+        create_audit_log(
+            connection,
+            action="COMPANY_LOGO_UPLOAD",
+            resource_type="company_logo",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=company["id"],
+        )
+
         connection.commit()
 
         return jsonify({
@@ -3155,6 +3364,15 @@ def delete_company_logo():
             return jsonify({
                 "error": "Company logo not found."
             }), 404
+
+        create_audit_log(
+            connection,
+            action="COMPANY_LOGO_DELETE",
+            resource_type="company_logo",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=company["id"],
+        )
 
         connection.commit()
 
@@ -3347,6 +3565,15 @@ def archive_company_profile():
               AND deleted_at IS NULL
         """, (company["id"],))
 
+        create_audit_log(
+            connection,
+            action="COMPANY_ARCHIVE",
+            resource_type="company",
+            actor_user_id=session["user_id"],
+            actor_role=session["role"],
+            resource_id=company["id"],
+        )
+
         connection.commit()
         session.clear()
 
@@ -3368,6 +3595,49 @@ def archive_company_profile():
 # =====================================================
 # NOTIFICATIONS REST API
 # =====================================================
+
+from audit_utils import create_audit_log
+
+
+def record_authentication_audit(
+    action,
+    actor_user_id=None,
+    actor_role="anonymous",
+    outcome="success",
+    resource_type="authentication",
+):
+    """Record security activity in a separate transaction."""
+
+    connection = None
+
+    try:
+        connection = get_db_connection()
+
+        create_audit_log(
+            connection,
+            action=action,
+            resource_type=resource_type,
+            actor_user_id=actor_user_id,
+            actor_role=actor_role,
+            resource_id=actor_user_id,
+            outcome=outcome,
+        )
+
+        connection.commit()
+
+    except Exception:
+        if connection is not None:
+            connection.rollback()
+
+        app.logger.error(
+            "Authentication audit recording failed: %s",
+            action
+        )
+
+    finally:
+        if connection is not None:
+            connection.close()
+
 
 def create_notification(
     connection, user_id, notification_type, title, message
@@ -3489,6 +3759,186 @@ def read_all_notifications():
         return jsonify({
             "message": "All notifications marked as read"
         }), 200
+
+    finally:
+        connection.close()
+
+
+
+# =====================================================
+# API 51: ADMIN ACTIVITY AND AUDIT LOGS
+# =====================================================
+
+@app.route("/api/admin/audit-logs", methods=["GET"])
+@role_required("admin")
+def admin_audit_logs():
+    from audit_utils import (
+        AUDIT_ACTIONS,
+        AUDIT_ROLES,
+        AUDIT_OUTCOMES,
+    )
+
+    try:
+        page = int(request.args.get("page", "1"))
+        limit = int(request.args.get("limit", "25"))
+    except ValueError:
+        return jsonify({
+            "error": "Invalid pagination parameters"
+        }), 400
+
+    if not 1 <= page <= 100000 or not 1 <= limit <= 100:
+        return jsonify({
+            "error": "Pagination parameters out of range"
+        }), 400
+
+    role = request.args.get("role", "").strip()
+    action = request.args.get("action", "").strip()
+    outcome = request.args.get("outcome", "").strip()
+    search = request.args.get("search", "").strip()
+
+    if role and role not in AUDIT_ROLES:
+        return jsonify({
+            "error": "Invalid actor role"
+        }), 400
+
+    if action and action not in AUDIT_ACTIONS:
+        return jsonify({
+            "error": "Invalid audit action"
+        }), 400
+
+    if outcome and outcome not in AUDIT_OUTCOMES:
+        return jsonify({
+            "error": "Invalid audit outcome"
+        }), 400
+
+    if len(search) > 100 or chr(0) in search:
+        return jsonify({
+            "error": "Invalid search value"
+        }), 400
+
+    conditions = []
+    params = []
+
+    if role:
+        conditions.append("a.actor_role = ?")
+        params.append(role)
+
+    if action:
+        conditions.append("a.action = ?")
+        params.append(action)
+
+    if outcome:
+        conditions.append("a.outcome = ?")
+        params.append(outcome)
+
+    if search:
+        escaped = (
+            search.lower()
+            .replace("!", "!!")
+            .replace("%", "!%")
+            .replace("_", "!_")
+        )
+
+        term = "%" + escaped + "%"
+
+        conditions.append("""
+            (
+                LOWER(COALESCE(u.full_name, ''))
+                    LIKE ? ESCAPE '!'
+                OR LOWER(a.action)
+                    LIKE ? ESCAPE '!'
+                OR LOWER(COALESCE(a.details, ''))
+                    LIKE ? ESCAPE '!'
+            )
+        """)
+
+        params.extend([term, term, term])
+
+    where = (
+        " WHERE " + " AND ".join(conditions)
+        if conditions else ""
+    )
+
+    base_query = """
+        FROM audit_logs a
+        LEFT JOIN users u
+            ON a.actor_user_id = u.id
+    """
+
+    connection = get_db_connection()
+
+    try:
+        count = execute_query(
+            connection,
+            "SELECT COUNT(*) AS total "
+            + base_query + where,
+            tuple(params)
+        ).fetchone()
+
+        total = count["total"]
+        offset = (page - 1) * limit
+
+        rows = execute_query(
+            connection,
+            """
+            SELECT
+                a.id,
+                a.actor_user_id,
+                a.actor_role,
+                u.full_name AS actor_name,
+                a.action,
+                a.resource_type,
+                a.resource_id,
+                a.outcome,
+                a.details,
+                a.created_at
+            """
+            + base_query
+            + where
+            + """
+                ORDER BY a.created_at DESC, a.id DESC
+                LIMIT ? OFFSET ?
+            """,
+            tuple(params + [limit, offset])
+        ).fetchall()
+
+        response = jsonify({
+            "logs": [
+                serialize_row(row) for row in rows
+            ],
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total": total,
+                "total_pages": (
+                    (total + limit - 1) // limit
+                ),
+                "has_next": page * limit < total,
+                "has_previous": page > 1
+            },
+            "filters": {
+                "role": role,
+                "action": action,
+                "outcome": outcome,
+                "search": search
+            }
+        })
+
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+
+        return response, 200
+
+    except DATABASE_ERRORS:
+        connection.rollback()
+
+        app.logger.exception(
+            "Unable to retrieve audit records"
+        )
+
+        return jsonify({
+            "error": "Unable to retrieve audit logs"
+        }), 500
 
     finally:
         connection.close()

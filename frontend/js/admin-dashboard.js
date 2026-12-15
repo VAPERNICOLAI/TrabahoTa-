@@ -26,7 +26,8 @@ const pageTitles = {
     companies: "Company Management",
     students: "Student Management",
     opportunities: "Opportunity Monitoring",
-    applications: "Application Monitoring"
+    applications: "Application Monitoring",
+    audit: "Activity & Audit Logs"
 };
 
 
@@ -625,6 +626,10 @@ function renderApplications() {
 async function showPage(page) {
     if (!Object.hasOwn(pageTitles, page)) return;
 
+    if (page !== "audit" && window.AdminAudit) {
+        window.AdminAudit.stop();
+    }
+
 
     const version = ++navigationVersion;
 
@@ -678,6 +683,10 @@ async function showPage(page) {
 
             case "applications":
                 await loadApplications();
+                break;
+
+            case "audit":
+                await window.AdminAudit.open();
                 break;
         }
     } catch (error) {
