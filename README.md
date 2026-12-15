@@ -10,7 +10,7 @@ TrabahoTa! connects Xavier University student applicants with participating comp
 - Flask API: https://trabahota-api.onrender.com/api
 - Same-origin API proxy: https://trabahota.netlify.app/api
 - Repository: https://github.com/VAPERNICOLAI/TrabahoTa-
-- Application deployment baseline: `a077fd5` (December 14–15, 2026)
+- Application deployment baseline: `749aca7` (December 15, 2026; GUI revision pending deployment)
 
 ## Roles and features
 
@@ -18,11 +18,11 @@ TrabahoTa! connects Xavier University student applicants with participating comp
 |---|---|
 | Student | Register using XU email domain, maintain qualifications and PDF résumé, upload profile image, browse opportunities, apply after manual verification, track decisions, withdraw eligible applications, receive notifications. |
 | Company | Register, obtain manual administrator approval, publish and manage owned opportunities, view authorized applicant profiles and résumés, review applications, manage logo, archive company profile, receive notifications. |
-| Administrator | Review student verification and company approval; monitor users, opportunities and applications. |
+| Administrator | Review student verification and company approval; monitor users, opportunities and applications; read-only login history and activity audit logs. |
 
 ## Architecture
 
-Browser (HTML, CSS, JavaScript) → Netlify `/api` proxy → Flask/Gunicorn on Render → PostgreSQL. Local development uses SQLite. The project exposes 50 REST operations and nine relational tables. PDF résumés and processed images are stored in database binary columns. Authentication uses Flask session cookies rather than JWT, with role and resource-ownership checks and an Origin check on mutating API requests.
+Browser (HTML, CSS, JavaScript) → Netlify `/api` proxy → Flask/Gunicorn on Render → PostgreSQL. Local development uses SQLite. The project exposes 51 REST operations and ten relational tables. PDF résumés and processed images are stored in database binary columns. Authentication uses Flask session cookies rather than JWT, with role and resource-ownership checks and an Origin check on mutating API requests.
 
 ## Local development
 
@@ -44,7 +44,7 @@ source .venv/bin/activate
 python -m http.server 5500 --directory frontend --bind 127.0.0.1
 ```
 
-Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/health. Keep secrets in environment variables, not committed source. The requirements file was not included in the source-review ZIP; use the repository’s actual dependency manifest if its location differs.
+Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/health. Keep secrets in environment variables, not committed source. The dependency manifest is `backend/requirements.txt`.
 
 ## Application rules
 
@@ -57,8 +57,8 @@ Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/heal
 
 ## Documentation
 
-- `docs/openapi.yaml`: OpenAPI 3.0.3 description of the 50 implemented operations (source-reconciled request/response documentation; image input details delegated to image_utils.py).
-- `docs/ERD.md`: nine-table entity relationship diagram and constraints (reconciled against backend/database.py).
+- `docs/openapi.yaml`: OpenAPI 3.0.3 description of the 51 implemented operations (source-reconciled request/response documentation; image input details delegated to image_utils.py).
+- `docs/ERD.md`: ten-table entity relationship diagram and constraints (reconciled against backend/database.py).
 
 ## Verification evidence
 
@@ -68,10 +68,10 @@ Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/heal
 - Production direct and proxied health checks returned database connected. Both notification GET endpoints returned HTTP 401 without login. Deployed notification JavaScript matched the local file and both dashboard pages include it.
 - Encrypted production backup run 49316497153 completed and the artifact was downloaded.
 
-## Registration release check
+## Activity audit release
 
-The source review found a double-escaped email regex in a077fd5. The accompanying `fix_registration.py` makes only that correction; run the isolated regression checks and deploy the correction before treating registration as working in production. Earlier tests seeded users and therefore did not test signup. The contract describes the corrected behavior, not the defective validation.
+Step 62 records 21 authentication, authorization and business event types. Administrators can retrieve and filter records at `GET /api/admin/audit-logs`. The frontend refreshes every 30 seconds while visible. Developer-reported checks: 225 automated assertions, five local browser checks and ten live browser checks passed before the visual revision. Encrypted backup workflow 49561455197 succeeded; download and restore verification remain necessary.
 
 ## Limitations and future work
 
-Email ownership verification is not automated. Manual verification and approval are implemented, but are not independent proof of email ownership or company identity. Full backup restoration, credential rotation, comprehensive security/concurrency testing and final authenticated production browser testing are outstanding. Advanced UI/UX redesign was deferred. The previously reported Render database expiration is December 17, 2026; confirm the current plan/expiration and arrange continuity before then. Do not publish credentials, production data or backup files.
+Email ownership verification is not automated. Manual verification and approval are implemented, but are not independent proof of email ownership or company identity. Full backup restoration, credential rotation, comprehensive security/concurrency testing and final authenticated production browser testing are outstanding. The shared visual design refresh is included; authenticated regression testing of this revision is pending. The previously reported Render database expiration is December 17, 2026; confirm the current plan/expiration and arrange continuity before then. Do not publish credentials, production data or backup files.

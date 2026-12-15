@@ -1,15 +1,10 @@
 openapi: 3.0.3
 info:
   title: TrabahoTa! REST API
-  version: 2.0.0
-  description: 'Implementation contract for TrabahoTa! (ITCC 14, Xavier University, SDG 8), based on the source
-    at a077fd5 and the accompanying registration regex correction. Documents only the project-owned Flask API. Flask
-    session cookies, not JWT. Manual administrator verification and approval; no automated email ownership verification.
-    Mutating requests require an allowed Origin: https://trabahota.netlify.app in production or http://127.0.0.1:5500
-    / http://localhost:5500 in development. Browser Swagger Try it out may be blocked by CORS/Origin restrictions;
-    use the same-origin frontend or an authorized cookie-aware client. Do not test destructive actions on real accounts.
-    Responses describe handled application outcomes; uncaught framework errors may differ. Image input limits and
-    formats are delegated to image_utils.py, not present in the review archive.'
+  version: 2.1.0
+  description: Project-owned Flask REST API, baseline 749aca7. Session cookies, manual eligibility review,
+    allowed Origin required on mutations. Browser Swagger requests may be restricted by cookie and Origin policy.
+    Do not test destructive actions on real accounts.
 servers:
 - url: https://trabahota.netlify.app/api
   description: Production same-origin proxy
@@ -54,9 +49,10 @@ paths:
       - Authentication
       summary: Register student or company
       operationId: register
-      description: Student XU-domain requirement and manual administrator verification; company name required for
-        company registration. Email ownership is not verified. Contract assumes the registration regex correction
-        supplied with this package. Mutating requests require an allowed Origin header.
+      description: Student XU-domain requirement and manual administrator verification; company name required
+        for company registration. Email ownership is not verified. Contract assumes the registration regex
+        correction supplied with this package. Mutating requests require an allowed Origin header. Successful
+        mutation records REGISTER in the same transaction.
       security: []
       responses:
         '201':
@@ -96,7 +92,8 @@ paths:
       summary: Sign in
       operationId: login
       description: 'Access: Public. Establishes Flask session cookie; archived companies cannot sign in. Mutating
-        requests require an allowed Origin header.'
+        requests require an allowed Origin header. Authentication attempts generate LOGIN_SUCCESS or LOGIN_FAILED
+        best-effort audit events; failed events do not contain attempted email addresses or passwords.'
       security: []
       responses:
         '200':
@@ -175,7 +172,8 @@ paths:
       - Authentication
       summary: Sign out
       operationId: logout
-      description: 'Access: Authenticated. Clears the session. Mutating requests require an allowed Origin header.'
+      description: 'Access: Authenticated. Clears the session. Mutating requests require an allowed Origin
+        header. Authenticated logout records a best-effort LOGOUT event.'
       security:
       - sessionCookie: []
       responses:
@@ -225,8 +223,9 @@ paths:
       - Opportunities
       summary: Create opportunity
       operationId: create_opportunity
-      description: 'Access: Company. Approved company only; company identity comes from the session. Mutating requests
-        require an allowed Origin header.'
+      description: 'Access: Company. Approved company only; company identity comes from the session. Mutating
+        requests require an allowed Origin header. Successful mutation records OPPORTUNITY_CREATE in the same
+        transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -280,8 +279,8 @@ paths:
       - Opportunities
       summary: Retrieve an opportunity
       operationId: get_single_opportunity
-      description: Public visibility uses the same eligibility rules as the listing; an owning company session can
-        also retrieve its non-archived listing even if closed, expired or unapproved.
+      description: Public visibility uses the same eligibility rules as the listing; an owning company session
+        can also retrieve its non-archived listing even if closed, expired or unapproved.
       security: []
       responses:
         '200':
@@ -312,8 +311,9 @@ paths:
       - Opportunities
       summary: Update owned opportunity
       operationId: update_opportunity
-      description: Approved owner only. PUT accepts a nonempty subset of allowed fields; omitted fields are preserved.
-        Closed opportunities cannot reopen. Mutating requests require an allowed Origin header.
+      description: Approved owner only. PUT accepts a nonempty subset of allowed fields; omitted fields are
+        preserved. Closed opportunities cannot reopen. Mutating requests require an allowed Origin header.
+        Successful mutation records OPPORTUNITY_UPDATE in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -355,6 +355,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '409':
+          description: Opportunity changed or was archived before the update completed. Refresh and retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
       parameters:
       - name: opportunity_id
         in: path
@@ -373,7 +379,8 @@ paths:
       summary: Archive owned opportunity
       operationId: delete_opportunity
       description: 'Access: Company. Sets deleted_at and closes listing. Existing applications remain. Mutating
-        requests require an allowed Origin header.'
+        requests require an allowed Origin header. Successful mutation records OPPORTUNITY_ARCHIVE in the same
+        transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -421,9 +428,10 @@ paths:
       - Applications
       summary: Submit application
       operationId: apply_for_opportunity
-      description: Verified student, approved active company, open non-archived opportunity. No request body. Deadline,
-        when present, is inclusive in Asia/Manila. HTTP 409 for closed/duplicate/reapplication; 422 DEADLINE_PASSED.
-        Mutating requests require an allowed Origin header.
+      description: Verified student, approved active company, open non-archived opportunity. No request body.
+        Deadline, when present, is inclusive in Asia/Manila. HTTP 409 for closed/duplicate/reapplication; 422
+        DEADLINE_PASSED. Mutating requests require an allowed Origin header. Successful mutation records APPLICATION_SUBMIT
+        in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -570,8 +578,9 @@ paths:
       - Applications
       summary: Withdraw own application
       operationId: withdraw_application
-      description: 'Access: Student. Only submitted, legacy pending, or under_review. Sets withdrawn_at and retains
-        history; no reapplication. Mutating requests require an allowed Origin header.'
+      description: 'Access: Student. Only submitted, legacy pending, or under_review. Sets withdrawn_at and
+        retains history; no reapplication. Mutating requests require an allowed Origin header. Successful mutation
+        records APPLICATION_WITHDRAW in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -670,7 +679,7 @@ paths:
       summary: Update own qualifications profile
       operationId: update_student_profile
       description: 'Access: Student. Student owns profile; role and verification cannot be self-assigned. Mutating
-        requests require an allowed Origin header.'
+        requests require an allowed Origin header. Successful mutation records PROFILE_UPDATE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -863,8 +872,9 @@ paths:
       summary: Archive own company
       operationId: archive_company_profile
       description: 'Access: Company. Requires explicit confirmation. Disables account login, archives all owned
-        listings, preserves applications, clears session. Mutating requests require an allowed Origin header. Send
-        {"confirm": true}. This archives the account and listings; use only disposable test accounts.'
+        listings, preserves applications, clears session. Mutating requests require an allowed Origin header.
+        Send {"confirm": true}. This archives the account and listings; use only disposable test accounts.
+        Successful mutation records COMPANY_ARCHIVE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -931,8 +941,8 @@ paths:
       summary: List applications to owned opportunities
       operationId: get_company_applications
       description: Active company sees applications to its own opportunities, including archived listing history.
-        Withdrawn rows have student_email set to null. Approval is required for applicant detail access and status
-        changes, not for this list.
+        Withdrawn rows have student_email set to null. Approval is required for applicant detail access and
+        status changes, not for this list.
       security:
       - sessionCookie: []
       responses:
@@ -982,9 +992,10 @@ paths:
       summary: Review application
       operationId: update_application_status
       description: 'Access: Company. Approved owner only. submitted or legacy pending -> under_review; under_review
-        -> interview, accepted or rejected; interview -> accepted or rejected. Terminal states cannot change. Mutating
-        requests require an allowed Origin header. A company can review applications from an archived opportunity
-        while the company itself remains active and approved.'
+        -> interview, accepted or rejected; interview -> accepted or rejected. Terminal states cannot change.
+        Mutating requests require an allowed Origin header. A company can review applications from an archived
+        opportunity while the company itself remains active and approved. Successful mutation records APPLICATION_STATUS_UPDATE
+        in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -1050,8 +1061,8 @@ paths:
       - Applications
       summary: Get applicant qualifications
       operationId: get_applicant_student_profile
-      description: Approved owning company only; withdrawn applications return 403. Student number and contact number
-        are not exposed by this endpoint.
+      description: Approved owning company only; withdrawn applications return 403. Student number and contact
+        number are not exposed by this endpoint.
       security:
       - sessionCookie: []
       responses:
@@ -1096,7 +1107,8 @@ paths:
       - Applications
       summary: Get applicant résumé information
       operationId: get_applicant_resume
-      description: Approved owning company only; withdrawn applications return 403. Missing résumé metadata is null.
+      description: Approved owning company only; withdrawn applications return 403. Missing résumé metadata
+        is null.
       security:
       - sessionCookie: []
       responses:
@@ -1279,9 +1291,10 @@ paths:
       - Student
       summary: Upload or replace student profile image
       operationId: upload_student_profile_image
-      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512 pixels
-        and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py, not included
-        in the review archive. Mutating requests require an allowed Origin header.
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512
+        pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
+        not included in the review archive. Mutating requests require an allowed Origin header. Successful
+        mutation records PROFILE_IMAGE_UPLOAD in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -1352,7 +1365,8 @@ paths:
       - Student
       summary: Delete student profile image
       operationId: delete_student_profile_image
-      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.'
+      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.
+        Successful mutation records PROFILE_IMAGE_DELETE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -1466,8 +1480,8 @@ paths:
       summary: Upload or replace student résumé
       operationId: upload_student_resume
       description: Multipart field resume. One PDF, 1–30 pages, unencrypted, maximum 2 MiB file and 3 MiB request.
-        Valid PDF signature and readable content required. Replaces existing résumé. Mutating requests require an
-        allowed Origin header.
+        Valid PDF signature and readable content required. Replaces existing résumé. Mutating requests require
+        an allowed Origin header. Successful mutation records RESUME_UPLOAD in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -1538,7 +1552,8 @@ paths:
       - Student
       summary: Delete student résumé
       operationId: delete_student_resume
-      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.'
+      description: 'Access: Student. Own resource only. Mutating requests require an allowed Origin header.
+        Successful mutation records RESUME_DELETE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -1657,9 +1672,10 @@ paths:
       - Company
       summary: Upload or replace company logo
       operationId: upload_company_logo
-      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512 pixels
-        and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py, not included
-        in the review archive. Mutating requests require an allowed Origin header.
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512
+        pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
+        not included in the review archive. Mutating requests require an allowed Origin header. Successful
+        mutation records COMPANY_LOGO_UPLOAD in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -1736,7 +1752,8 @@ paths:
       - Company
       summary: Delete company logo
       operationId: delete_company_logo
-      description: 'Access: Company. Own resource only. Mutating requests require an allowed Origin header.'
+      description: 'Access: Company. Own resource only. Mutating requests require an allowed Origin header.
+        Successful mutation records COMPANY_LOGO_DELETE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -1817,8 +1834,8 @@ paths:
       - Company
       summary: View public company logo
       operationId: get_public_company_logo
-      description: Public logo is available only for an approved active company with at least one eligible public
-        listing.
+      description: Public logo is available only for an approved active company with at least one eligible
+        public listing.
       security: []
       responses:
         '200':
@@ -2026,7 +2043,8 @@ paths:
       summary: Approve or revoke company
       operationId: admin_company_approval
       description: Admin sets is_approved; archived companies cannot be approved. Each successful request creates
-        a notification, even if unchanged. Mutating requests require an allowed Origin header.
+        a notification, even if unchanged. Mutating requests require an allowed Origin header. Successful mutation
+        records COMPANY_APPROVAL in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -2094,8 +2112,9 @@ paths:
       - Administration
       summary: Verify or revoke student
       operationId: admin_student_verification
-      description: Admin sets is_verified. Each successful request creates a notification, even if unchanged. Mutating
-        requests require an allowed Origin header.
+      description: Admin sets is_verified. Each successful request creates a notification, even if unchanged.
+        Mutating requests require an allowed Origin header. Successful mutation records STUDENT_VERIFICATION
+        in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -2198,7 +2217,8 @@ paths:
       - Notifications
       summary: Count own unread notifications
       operationId: unread_notification_count
-      description: 'Access: Authenticated. Counts all unread records, including records outside the latest 50.'
+      description: 'Access: Authenticated. Counts all unread records, including records outside the latest
+        50.'
       security:
       - sessionCookie: []
       responses:
@@ -2273,8 +2293,8 @@ paths:
       - Notifications
       summary: Mark all own notifications read
       operationId: read_all_notifications
-      description: 'Access: Authenticated. Does not affect other users. Mutating requests require an allowed Origin
-        header.'
+      description: 'Access: Authenticated. Does not affect other users. Mutating requests require an allowed
+        Origin header.'
       security:
       - sessionCookie: []
       responses:
@@ -2292,6 +2312,130 @@ paths:
                 $ref: '#/components/schemas/Error'
         '403':
           description: 'Forbidden: role, eligibility, ownership, withdrawal or request origin'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /admin/audit-logs:
+    get:
+      tags:
+      - Administration
+      summary: List activity and authentication audit logs
+      operationId: admin_audit_logs
+      description: Administrator only. Ordered by created_at descending then id descending. Exact role/action/outcome
+        filters; case-insensitive literal substring search across current actor name, action and details. Historical
+        actor names may be null. Empty filters are ignored. No mutation endpoint.
+      security:
+      - sessionCookie: []
+      parameters:
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100000
+          default: 1
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 25
+      - name: role
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ''
+          - admin
+          - anonymous
+          - company
+          - student
+          - system
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ''
+          - ACCESS_DENIED
+          - APPLICATION_STATUS_UPDATE
+          - APPLICATION_SUBMIT
+          - APPLICATION_WITHDRAW
+          - COMPANY_APPROVAL
+          - COMPANY_ARCHIVE
+          - COMPANY_LOGO_DELETE
+          - COMPANY_LOGO_UPLOAD
+          - LOGIN_FAILED
+          - LOGIN_SUCCESS
+          - LOGOUT
+          - OPPORTUNITY_ARCHIVE
+          - OPPORTUNITY_CREATE
+          - OPPORTUNITY_UPDATE
+          - PROFILE_IMAGE_DELETE
+          - PROFILE_IMAGE_UPLOAD
+          - PROFILE_UPDATE
+          - REGISTER
+          - RESUME_DELETE
+          - RESUME_UPLOAD
+          - STUDENT_VERIFICATION
+      - name: outcome
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ''
+          - denied
+          - failure
+          - success
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+      responses:
+        '200':
+          description: Read-only matching audit records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogResult'
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store, private
+            X-Content-Type-Options:
+              schema:
+                type: string
+                example: nosniff
+        '400':
+          description: Invalid filter or pagination
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Administrator role required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Unable to retrieve audit logs
           content:
             application/json:
               schema:
@@ -2363,7 +2507,8 @@ components:
           type: string
           format: email
           maxLength: 254
-          description: Students require @my.xu.edu.ph. Manual administrator verification, not email ownership verification.
+          description: Students require @my.xu.edu.ph. Manual administrator verification, not email ownership
+            verification.
         password:
           type: string
           format: password
@@ -3334,3 +3479,137 @@ components:
       - student_email
       - opportunity_title
       - company_name
+    AuditLog:
+      type: object
+      required:
+      - id
+      - actor_user_id
+      - actor_role
+      - actor_name
+      - action
+      - resource_type
+      - resource_id
+      - outcome
+      - details
+      - created_at
+      properties:
+        id:
+          type: integer
+        actor_user_id:
+          type: integer
+          nullable: true
+        actor_role:
+          type: string
+          enum:
+          - admin
+          - anonymous
+          - company
+          - student
+          - system
+        actor_name:
+          type: string
+          nullable: true
+        action:
+          type: string
+          enum:
+          - ACCESS_DENIED
+          - APPLICATION_STATUS_UPDATE
+          - APPLICATION_SUBMIT
+          - APPLICATION_WITHDRAW
+          - COMPANY_APPROVAL
+          - COMPANY_ARCHIVE
+          - COMPANY_LOGO_DELETE
+          - COMPANY_LOGO_UPLOAD
+          - LOGIN_FAILED
+          - LOGIN_SUCCESS
+          - LOGOUT
+          - OPPORTUNITY_ARCHIVE
+          - OPPORTUNITY_CREATE
+          - OPPORTUNITY_UPDATE
+          - PROFILE_IMAGE_DELETE
+          - PROFILE_IMAGE_UPLOAD
+          - PROFILE_UPDATE
+          - REGISTER
+          - RESUME_DELETE
+          - RESUME_UPLOAD
+          - STUDENT_VERIFICATION
+        resource_type:
+          type: string
+          enum:
+          - api
+          - application
+          - authentication
+          - company
+          - company_logo
+          - opportunity
+          - profile
+          - profile_image
+          - resume
+          - student
+          - user
+        resource_id:
+          type: integer
+          nullable: true
+        outcome:
+          type: string
+          enum:
+          - denied
+          - failure
+          - success
+        details:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          description: Database timestamp serialized as text; may omit UTC offset.
+    AuditPagination:
+      type: object
+      required:
+      - page
+      - limit
+      - total
+      - total_pages
+      - has_next
+      - has_previous
+      properties:
+        page:
+          type: integer
+        limit:
+          type: integer
+        total:
+          type: integer
+        total_pages:
+          type: integer
+        has_next:
+          type: boolean
+        has_previous:
+          type: boolean
+    AuditLogResult:
+      type: object
+      required:
+      - logs
+      - pagination
+      - filters
+      properties:
+        logs:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLog'
+        pagination:
+          $ref: '#/components/schemas/AuditPagination'
+        filters:
+          type: object
+          required:
+          - role
+          - action
+          - outcome
+          - search
+          properties:
+            role:
+              type: string
+            action:
+              type: string
+            outcome:
+              type: string
+            search:
+              type: string

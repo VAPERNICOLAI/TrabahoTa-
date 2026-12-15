@@ -1,0 +1,90 @@
+/* TrabahoTa! academic interface system — local assets only */
+:root{--primary:#173b70;--primary-dark:#082451;--accent:#d9b85c;--background:#f3f6fb;--text:#192b43;--muted:#52647b;--border:#dce4ee;--white:#fff;--tt-shadow:0 8px 28px rgba(8,36,81,.07)}
+body{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif!important;background:var(--background);color:var(--text);line-height:1.6;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:inherit}button:not(:disabled){cursor:pointer}button:disabled{cursor:not-allowed}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #3975b9!important;outline-offset:3px}
+button,a,input,select,textarea{transition:background-color .16s,border-color .16s,box-shadow .16s} [hidden]{display:none!important}
+.tt-public header{border-bottom:1px solid var(--border);box-shadow:none}.tt-public header nav{max-width:1280px}.tt-public nav h1{letter-spacing:-1.2px}.tt-public nav a[aria-current=page]{color:var(--primary);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:7px}
+.tt-kicker{display:block;font-size:11px;font-weight:750;letter-spacing:1.6px;text-transform:uppercase;color:inherit;margin-bottom:12px}.tt-auth main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:stretch;max-width:1140px;margin:46px auto;padding:0 24px;gap:0}.tt-auth .auth-container{max-width:none;width:100%;margin:0;padding:clamp(26px,4vw,54px);border-radius:0 18px 18px 0;box-shadow:var(--tt-shadow);border:1px solid var(--border)}.tt-auth .auth-container h2,.tt-auth .auth-subtitle{text-align:left}.tt-auth .auth-container h2{font-size:30px;letter-spacing:-.8px}.tt-auth .auth-subtitle{font-size:14px}.tt-auth .auth-button{background:var(--primary-dark);min-height:48px}.tt-auth .form-group input,.tt-auth .form-group select{background:#f8fafc;border-color:var(--border);min-height:46px}.tt-auth .auth-footer{font-size:14px}.tt-auth-story{display:flex;flex-direction:column;justify-content:center;gap:20px;padding:clamp(28px,5vw,60px);border-radius:18px 0 0 18px;background:radial-gradient(ellipse at 100% 0%,#315c93 0%,transparent 52%),#082451;color:#fff;position:relative;overflow:hidden}.tt-auth-story .tt-kicker{color:#f2d68d}.tt-auth-story h2{font-size:clamp(32px,4vw,50px);line-height:1.13;letter-spacing:-1.5px;color:#fff;margin:0}.tt-auth-story p{color:#dce6f3;max-width:420px}.tt-auth-story ul{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:12px}.tt-auth-story li{padding:12px 0;border-top:1px solid #ffffff30;font-size:14px}.tt-academic{font-size:12px;font-weight:600;letter-spacing:.15px;opacity:.85}.tt-public footer{background:var(--primary-dark);font-size:13px}.tt-home .hero{background:radial-gradient(ellipse at 85% 0%,#315c93,transparent 55%),#082451;min-height:460px}.tt-home .hero h2{letter-spacing:-1.7px}.tt-home .hero a{background:#d9b85c}.tt-home #opportunities{max-width:1280px}.tt-home .opportunity-card{box-shadow:var(--tt-shadow)}
+.tt-dashboard .dashboard-nav,.tt-dashboard header.nav{background:var(--primary-dark);border-bottom:3px solid var(--accent);padding:16px 4%;box-shadow:none}.tt-dashboard .dashboard-logo,.tt-dashboard .logo{letter-spacing:-.8px}.tt-dashboard .dashboard-links,.tt-dashboard .nav-links{margin:0;padding:0;max-width:none;flex-wrap:wrap;justify-content:flex-end}.tt-dashboard .student-dashboard,.tt-dashboard main.container{max-width:1280px;margin:30px auto;padding:0 24px}.tt-dashboard .welcome-card,.tt-dashboard .welcome,.tt-admin .welcome,.tt-admin .audit-banner{background:radial-gradient(ellipse at 95% 0%,#315c93,transparent 60%),#082451;border-radius:16px;padding:32px;border-bottom:3px solid var(--accent)}.tt-dashboard .welcome-card h1,.tt-dashboard .welcome h1,.tt-admin .welcome h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.7px;line-height:1.25}.tt-dashboard .stat,.tt-dashboard .stat-card,.tt-admin .stat-card,.tt-admin .audit-stat{border:1px solid var(--border);border-top:3px solid var(--primary);border-radius:14px;box-shadow:var(--tt-shadow);min-width:0}.tt-admin .audit-stat-success{border-top-color:#16794b}.tt-admin .audit-stat-danger{border-top-color:#dc3545}.tt-admin .audit-stat-warning{border-top-color:#b7791f}.tt-dashboard .dashboard-section,.tt-dashboard .panel,.tt-admin .panel{border:1px solid var(--border);border-radius:16px;box-shadow:var(--tt-shadow);min-width:0}.tt-dashboard .dashboard-section h2,.tt-dashboard .panel h2,.tt-admin .panel h2{letter-spacing:-.45px;color:var(--primary-dark)}.tt-dashboard .opportunity-card{border-color:var(--border);border-radius:14px;box-shadow:none}.tt-dashboard input:not([type=checkbox]):not([type=radio]):not([type=file]),.tt-dashboard select,.tt-dashboard textarea,.tt-admin input:not([type=checkbox]),.tt-admin select{border-color:var(--border);border-radius:9px}.tt-admin .sidebar{background:var(--primary-dark)}.tt-admin .brand h1{letter-spacing:-.8px}.tt-admin .nav-item.active{border-left:3px solid var(--accent);background:#ffffff19}.tt-admin .topbar{border-bottom:1px solid var(--border)}.tt-admin .main-content{min-width:0}.tt-admin .table-wrapper{max-width:100%;overflow-x:auto}.tt-admin th{background:#eef3fa;color:#243d60}.tt-admin .topbar h2{letter-spacing:-.6px}.tt-dashboard .dashboard-footer{background:var(--primary-dark)}
+@media(max-width:760px){.tt-auth main{grid-template-columns:1fr;margin:22px auto;padding:0 14px}.tt-auth-story{border-radius:16px 16px 0 0;padding:26px;gap:10px}.tt-auth-story h2{font-size:31px}.tt-auth-story ul{display:none}.tt-auth .auth-container{border-radius:0 0 16px 16px;padding:25px}.tt-dashboard .dashboard-nav,.tt-dashboard header.nav{flex-wrap:wrap;gap:10px}.tt-dashboard .dashboard-links,.tt-dashboard .nav-links{justify-content:flex-start;gap:12px}.tt-dashboard .student-dashboard,.tt-dashboard main.container{padding:0 14px;margin:20px auto}.tt-dashboard .welcome-card,.tt-dashboard .welcome,.tt-admin .welcome,.tt-admin .audit-banner{padding:22px}.tt-dashboard .stats,.tt-dashboard .stats-grid{grid-template-columns:1fr}.tt-dashboard .panel,.tt-dashboard .dashboard-section{padding:18px}.tt-home #opportunity-list{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{transition:none!important;animation-duration:.01ms!important}}
+*,*::before,*::after{box-sizing:border-box}
+
+/* Independent project identity and academic attribution */
+.tt-brand-lockup{display:flex;align-items:center;gap:10px;flex-wrap:wrap;line-height:1.2}.tt-project-mark{width:40px;height:40px;flex:none;object-fit:contain}.tt-xu-logo{display:block;width:106px;height:auto;object-fit:contain;background:#fff;border-radius:6px;padding:7px;flex:none}.tt-auth-story .tt-xu-logo{width:112px;align-self:flex-start}.tt-home .hero .tt-xu-logo{width:100px;margin:0 auto 16px}.tt-dashboard .tt-brand-lockup .tt-xu-logo{width:66px;margin-left:8px;padding:4px}.tt-admin .brand .tt-xu-logo{width:88px;margin:10px auto}.tt-admin .brand .tt-brand-lockup{justify-content:center}.tt-public nav{flex-wrap:wrap;gap:12px}@media(max-width:760px){.tt-project-mark{width:32px;height:32px}.tt-auth-story .tt-xu-logo{width:80px}.tt-dashboard .tt-brand-lockup .tt-xu-logo{width:54px}.tt-admin .brand .tt-xu-logo{width:68px}}
+
+/* GRADIENT BRANDING V2 */
+
+.tt-xu-logo,
+.tt-project-mark {
+    background: none !important;
+    background-color: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    object-fit: contain;
+}
+
+.tt-auth-story {
+    background:
+        radial-gradient(
+            ellipse at top right,
+            #315c93 0%,
+            transparent 65%
+        ),
+        linear-gradient(
+            145deg,
+            #071b3b,
+            #082451,
+            #173b70
+        ) !important;
+}
+
+.tt-auth-story .tt-xu-logo {
+    width: 144px;
+    height: auto;
+    margin-bottom: 20px;
+    filter: drop-shadow(0 3px 6px #00000025);
+}
+
+.tt-home .hero .tt-xu-logo {
+    width: 120px;
+}
+
+.tt-dashboard .tt-brand-lockup .tt-xu-logo {
+    width: 72px;
+}
+
+.tt-admin .brand .tt-xu-logo {
+    width: 100px;
+}
+
+.tt-project-mark {
+    transition: transform .2s ease;
+}
+
+.tt-project-mark:hover {
+    transform: scale(1.04);
+}
+
+@media(max-width:760px) {
+    .tt-auth-story .tt-xu-logo {
+        width: 100px;
+    }
+
+    .tt-dashboard .tt-brand-lockup .tt-xu-logo {
+        width: 54px;
+    }
+
+    .tt-admin .brand .tt-xu-logo {
+        width: 70px;
+    }
+}
+
+@media(prefers-reduced-motion:reduce) {
+    .tt-project-mark {
+        transition: none;
+        transform: none;
+    }
+}
