@@ -27,6 +27,12 @@ AUDIT_ACTIONS = {
     "COMPANY_LOGO_UPLOAD",
     "COMPANY_LOGO_DELETE",
     "ACCESS_DENIED",
+    "OTP_ISSUED",
+    "OTP_VERIFIED",
+    "OTP_FAILED",
+    "OTP_DELIVERY_FAILED",
+    "EMAIL_VERIFIED",
+    "PASSWORD_RESET",
 }
 
 AUDIT_ROLES = {
@@ -73,6 +79,12 @@ AUDIT_DETAILS = {
     "COMPANY_LOGO_UPLOAD": "Company logo uploaded or replaced",
     "COMPANY_LOGO_DELETE": "Company logo removed",
     "ACCESS_DENIED": "Protected resource access denied",
+    "OTP_ISSUED": "Authentication verification code issued",
+    "OTP_VERIFIED": "Authentication verification code accepted",
+    "OTP_FAILED": "Authentication verification attempt failed",
+    "OTP_DELIVERY_FAILED": "Verification email delivery failed",
+    "EMAIL_VERIFIED": "Email ownership verified",
+    "PASSWORD_RESET": "Account password reset successfully",
 }
 
 

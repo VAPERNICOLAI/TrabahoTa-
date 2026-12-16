@@ -1,0 +1,134 @@
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    font-family: Inter, Arial, sans-serif;
+    color: #172b4d;
+    background:
+        radial-gradient(ellipse at 15% 0%, #315c93, transparent 60%),
+        #082451;
+}
+
+.otp-card {
+    width: min(100%, 440px);
+    padding: 36px;
+    background: #fff;
+    border-radius: 20px;
+    border-top: 5px solid #d9b85c;
+    box-shadow: 0 20px 60px #0003;
+    text-align: center;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-size: 24px;
+    color: #082451;
+}
+
+h1 {
+    font-size: 26px;
+    margin: 28px 0 12px;
+}
+
+.description {
+    color: #52637a;
+    line-height: 1.6;
+}
+
+form {
+    margin-top: 28px;
+    text-align: left;
+}
+
+label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+input {
+    width: 100%;
+    height: 64px;
+    padding: 12px;
+    border: 1px solid #a6b5c9;
+    border-radius: 10px;
+    font-size: 28px;
+    text-align: center;
+    letter-spacing: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+button {
+    width: 100%;
+    min-height: 48px;
+    border: 0;
+    border-radius: 10px;
+    padding: 12px;
+    margin-top: 16px;
+    font-size: 15px;
+    font-weight: 600;
+    background: #082451;
+    color: #fff;
+    cursor: pointer;
+}
+
+button:disabled {
+    opacity: .55;
+    cursor: not-allowed;
+}
+
+button.secondary {
+    margin-bottom: 20px;
+    background: #eef3fa;
+    color: #082451;
+}
+
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+    outline: 3px solid #b58a28;
+    outline-offset: 3px;
+}
+
+a {
+    color: #173b70;
+}
+
+#otp-message {
+    min-height: 20px;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+#otp-message.error {
+    color: #b91c1c;
+}
+
+#otp-message.success {
+    color: #16794b;
+}
+
+footer {
+    margin-top: 28px;
+    font-size: 12px;
+    color: #64748b;
+}
+
+@media (max-width: 480px) {
+    .otp-card {
+        padding: 24px;
+    }
+
+    input {
+        letter-spacing: 5px;
+    }
+}

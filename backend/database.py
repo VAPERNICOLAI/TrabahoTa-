@@ -284,6 +284,82 @@ def init_db():
             ON audit_logs (action, outcome, id DESC)
         """)
 
+
+        # AUTHENTICATION SECURITY MIGRATION
+        auth_columns = {
+            "email_verified_at": "TIMESTAMP",
+            "auth_version": "INTEGER NOT NULL DEFAULT 0",
+        }
+
+        if USE_POSTGRES:
+            for column, definition in auth_columns.items():
+                connection.execute(
+                    f"ALTER TABLE users "
+                    f"ADD COLUMN IF NOT EXISTS {column} {definition}"
+                )
+        else:
+            existing_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(users)"
+                ).fetchall()
+            }
+
+            for column, definition in auth_columns.items():
+                if column not in existing_columns:
+                    connection.execute(
+                        f"ALTER TABLE users "
+                        f"ADD COLUMN {column} {definition}"
+                    )
+
+        # TABLE 11: OTP CHALLENGES
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS otp_challenges (
+                challenge_id TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                purpose TEXT NOT NULL CHECK (
+                    purpose IN (
+                        'email_verification',
+                        'login',
+                        'password_reset'
+                    )
+                ),
+                code_digest TEXT NOT NULL,
+                auth_version INTEGER NOT NULL,
+                created_at BIGINT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                attempts_remaining INTEGER NOT NULL
+                    DEFAULT 5 CHECK (
+                        attempts_remaining BETWEEN 0 AND 5
+                    ),
+                consumed_at BIGINT,
+                UNIQUE (user_id, purpose),
+                CHECK (expires_at > created_at),
+                FOREIGN KEY (user_id) REFERENCES users(id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_otp_expiration
+            ON otp_challenges (expires_at)
+        """)
+
+        # TABLE 12: AUTHENTICATION RATE LIMITS
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS auth_rate_limits (
+                limit_key TEXT PRIMARY KEY,
+                window_start BIGINT NOT NULL,
+                request_count INTEGER NOT NULL DEFAULT 0
+                    CHECK (request_count >= 0)
+            )
+        """)
+
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_auth_rate_window
+            ON auth_rate_limits (window_start)
+        """)
+
         connection.commit()
 
     except Exception:

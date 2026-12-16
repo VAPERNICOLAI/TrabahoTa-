@@ -13,7 +13,29 @@ erDiagram
     companies ||--o| company_logos : owns
     companies ||--o{ opportunities : publishes
     opportunities ||--o{ applications : receives
+    users ||--o{ otp_challenges : receives
+
+    otp_challenges {
+        TEXT challenge_id PK
+        INTEGER user_id FK
+        TEXT purpose
+        TEXT code_digest
+        INTEGER auth_version
+        BIGINT created_at
+        BIGINT expires_at
+        INTEGER attempts_remaining
+        BIGINT consumed_at
+    }
+
+    auth_rate_limits {
+        TEXT limit_key PK
+        BIGINT window_start
+        INTEGER request_count
+    }
+
     users {
+        TIMESTAMP email_verified_at
+        INTEGER auth_version
         integer id PK
         text full_name
         text email UK
@@ -137,4 +159,42 @@ erDiagram
 
 ## Activity audit records (Step 62)
 
-`audit_logs` deliberately has no physical foreign key on actor_user_id or resource_id; historical IDs survive account deletion. Actor role and outcome have CHECK constraints. Timestamp is NOT NULL with CURRENT_TIMESTAMP default. Indexes cover creation time/id, actor/id and action/outcome/id. Current actor names are resolved by LEFT JOIN; names are not historical snapshots. The administrator endpoint is read-only. The tenth table is confirmed in source and local tests; direct production PostgreSQL catalog verification remains pending.
+`audit_logs` deliberately has no physical foreign key on actor_user_id or resource_id; historical IDs survive account deletion. Actor role and outcome have CHECK constraints. Timestamp is NOT NULL with CURRENT_TIMESTAMP default. Indexes cover creation time/id, actor/id and action/outcome/id. Current actor names are resolved by LEFT JOIN; names are not historical snapshots. The administrator endpoint is read-only. The audit table was also confirmed during the isolated restoration of the previous production backup.
+
+
+## OTP authentication and password recovery
+
+The v2.2.0 schema contains 12 relational tables.
+
+### users
+
+- `email_verified_at` records successful email ownership verification.
+- `auth_version` defaults to zero and supports session invalidation.
+- Administrative verification remains independent of email verification.
+
+### otp_challenges
+
+- Primary key: `challenge_id`.
+- Foreign key: `user_id` references `users.id` with ON DELETE CASCADE.
+- Unique constraint: `(user_id, purpose)`.
+- Purposes: email_verification, login and password_reset.
+- OTP values are represented by HMAC-SHA256 digests.
+- Verification attempts are limited to five per challenge.
+- Expiration must occur after creation.
+- Consumption timestamps support single-use enforcement.
+- Expiration index: `idx_otp_expiration`.
+
+### auth_rate_limits
+
+- Primary key: `limit_key`.
+- Maintains request counts within defined time windows.
+- Request counts cannot be negative.
+- Window index: `idx_auth_rate_window`.
+- No direct user foreign key is required for hashed rate-limit keys.
+
+### Migration validation
+
+An isolated PostgreSQL 18 migration from the previous 10-table
+schema to the upgraded 12-table schema was completed successfully.
+Repeated initialization preserved the synthetic existing account,
+password hash and original tables.

@@ -47,6 +47,18 @@ document.addEventListener("DOMContentLoaded", function () {
                 throw new Error(result.error || "Login failed.");
             }
 
+            if (result.otp_required && result.challenge_id) {
+                sessionStorage.setItem(
+                    "trabahota_otp_challenge",
+                    result.challenge_id
+                );
+
+                document.getElementById("password").value = "";
+
+                window.location.replace("verify-email.html");
+                return;
+            }
+
             if (!result.user) {
                 throw new Error("User information was not returned.");
             }

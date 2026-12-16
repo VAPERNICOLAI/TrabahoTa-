@@ -1,10 +1,11 @@
 openapi: 3.0.3
 info:
   title: TrabahoTa! REST API
-  version: 2.1.0
-  description: Project-owned Flask REST API, baseline 749aca7. Session cookies, manual eligibility review,
-    allowed Origin required on mutations. Browser Swagger requests may be restricted by cookie and Origin policy.
-    Do not test destructive actions on real accounts.
+  version: 2.2.0
+  description: TrabahoTa! Flask REST API for Xavier University students, participating companies and administrators.
+    Uses session cookies, email OTP verification, password recovery, role-based permissions, administrative
+    eligibility review and activity audit logging. Mutating requests require an allowed Origin. Production
+    deployment of v2.2.0 is pending.
 servers:
 - url: https://trabahota.netlify.app/api
   description: Production same-origin proxy
@@ -49,18 +50,22 @@ paths:
       - Authentication
       summary: Register student or company
       operationId: register
-      description: Student XU-domain requirement and manual administrator verification; company name required
-        for company registration. Email ownership is not verified. Contract assumes the registration regex
-        correction supplied with this package. Mutating requests require an allowed Origin header. Successful
-        mutation records REGISTER in the same transaction.
+      description: Creates a student or company account and initiates email ownership verification. Students
+        require an XU email address. Companies require a company name. Administrative verification and
+        approval are separate from email verification. Registration alone does not authenticate the account.
       security: []
       responses:
         '201':
-          description: Success
+          description: Account created. Email verification required.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RegistrationResult'
+                $ref: '#/components/schemas/OTPChallenge'
+          headers:
+            Set-Cookie:
+              description: Flask session cookie. HttpOnly, SameSite=Lax and Secure in production.
+              schema:
+                type: string
         '400':
           description: Invalid request data
           content:
@@ -79,6 +84,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Email verification unavailable or delivery failed. A pending challenge may still
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPDeliveryError'
       requestBody:
         required: true
         content:
@@ -91,30 +109,11 @@ paths:
       - Authentication
       summary: Sign in
       operationId: login
-      description: 'Access: Public. Establishes Flask session cookie; archived companies cannot sign in. Mutating
-        requests require an allowed Origin header. Authentication attempts generate LOGIN_SUCCESS or LOGIN_FAILED
-        best-effort audit events; failed events do not contain attempted email addresses or passwords.'
+      description: Validates credentials and initiates a session-bound OTP challenge. Previously unverified
+        accounts complete email ownership verification. Archived companies cannot sign in. Password submission
+        alone does not establish authenticated access.
       security: []
       responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  message:
-                    type: string
-                  user:
-                    $ref: '#/components/schemas/User'
-                required:
-                - message
-                - user
-          headers:
-            Set-Cookie:
-              description: Flask session cookie; HttpOnly, SameSite=Lax, Secure in production.
-              schema:
-                type: string
         '400':
           description: Invalid request data
           content:
@@ -133,6 +132,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '202':
+          description: Credentials accepted. OTP verification required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPChallenge'
+          headers:
+            Set-Cookie:
+              description: Flask session cookie. HttpOnly, SameSite=Lax and Secure in production.
+              schema:
+                type: string
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Email verification unavailable or delivery failed. A pending challenge may still
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPDeliveryError'
       requestBody:
         required: true
         content:
@@ -201,8 +224,8 @@ paths:
       - Opportunities
       summary: List public opportunities
       operationId: get_opportunities
-      description: Public listing contains only open, non-archived, non-expired opportunities of approved active
-        companies. No query parameters are read by this handler.
+      description: Public listing contains only open, non-archived, non-expired opportunities of approved
+        active companies. No query parameters are read by this handler.
       security: []
       responses:
         '200':
@@ -224,8 +247,8 @@ paths:
       summary: Create opportunity
       operationId: create_opportunity
       description: 'Access: Company. Approved company only; company identity comes from the session. Mutating
-        requests require an allowed Origin header. Successful mutation records OPPORTUNITY_CREATE in the same
-        transaction.'
+        requests require an allowed Origin header. Successful mutation records OPPORTUNITY_CREATE in the
+        same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -279,8 +302,8 @@ paths:
       - Opportunities
       summary: Retrieve an opportunity
       operationId: get_single_opportunity
-      description: Public visibility uses the same eligibility rules as the listing; an owning company session
-        can also retrieve its non-archived listing even if closed, expired or unapproved.
+      description: Public visibility uses the same eligibility rules as the listing; an owning company
+        session can also retrieve its non-archived listing even if closed, expired or unapproved.
       security: []
       responses:
         '200':
@@ -311,9 +334,9 @@ paths:
       - Opportunities
       summary: Update owned opportunity
       operationId: update_opportunity
-      description: Approved owner only. PUT accepts a nonempty subset of allowed fields; omitted fields are
-        preserved. Closed opportunities cannot reopen. Mutating requests require an allowed Origin header.
-        Successful mutation records OPPORTUNITY_UPDATE in the same transaction.
+      description: Approved owner only. PUT accepts a nonempty subset of allowed fields; omitted fields
+        are preserved. Closed opportunities cannot reopen. Mutating requests require an allowed Origin
+        header. Successful mutation records OPPORTUNITY_UPDATE in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -378,9 +401,9 @@ paths:
       - Opportunities
       summary: Archive owned opportunity
       operationId: delete_opportunity
-      description: 'Access: Company. Sets deleted_at and closes listing. Existing applications remain. Mutating
-        requests require an allowed Origin header. Successful mutation records OPPORTUNITY_ARCHIVE in the same
-        transaction.'
+      description: 'Access: Company. Sets deleted_at and closes listing. Existing applications remain.
+        Mutating requests require an allowed Origin header. Successful mutation records OPPORTUNITY_ARCHIVE
+        in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -428,10 +451,10 @@ paths:
       - Applications
       summary: Submit application
       operationId: apply_for_opportunity
-      description: Verified student, approved active company, open non-archived opportunity. No request body.
-        Deadline, when present, is inclusive in Asia/Manila. HTTP 409 for closed/duplicate/reapplication; 422
-        DEADLINE_PASSED. Mutating requests require an allowed Origin header. Successful mutation records APPLICATION_SUBMIT
-        in the same transaction.
+      description: Verified student, approved active company, open non-archived opportunity. No request
+        body. Deadline, when present, is inclusive in Asia/Manila. HTTP 409 for closed/duplicate/reapplication;
+        422 DEADLINE_PASSED. Mutating requests require an allowed Origin header. Successful mutation records
+        APPLICATION_SUBMIT in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -578,9 +601,9 @@ paths:
       - Applications
       summary: Withdraw own application
       operationId: withdraw_application
-      description: 'Access: Student. Only submitted, legacy pending, or under_review. Sets withdrawn_at and
-        retains history; no reapplication. Mutating requests require an allowed Origin header. Successful mutation
-        records APPLICATION_WITHDRAW in the same transaction.'
+      description: 'Access: Student. Only submitted, legacy pending, or under_review. Sets withdrawn_at
+        and retains history; no reapplication. Mutating requests require an allowed Origin header. Successful
+        mutation records APPLICATION_WITHDRAW in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -678,8 +701,9 @@ paths:
       - Student
       summary: Update own qualifications profile
       operationId: update_student_profile
-      description: 'Access: Student. Student owns profile; role and verification cannot be self-assigned. Mutating
-        requests require an allowed Origin header. Successful mutation records PROFILE_UPDATE in the same transaction.'
+      description: 'Access: Student. Student owns profile; role and verification cannot be self-assigned.
+        Mutating requests require an allowed Origin header. Successful mutation records PROFILE_UPDATE
+        in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -871,10 +895,10 @@ paths:
       - Company
       summary: Archive own company
       operationId: archive_company_profile
-      description: 'Access: Company. Requires explicit confirmation. Disables account login, archives all owned
-        listings, preserves applications, clears session. Mutating requests require an allowed Origin header.
-        Send {"confirm": true}. This archives the account and listings; use only disposable test accounts.
-        Successful mutation records COMPANY_ARCHIVE in the same transaction.'
+      description: 'Access: Company. Requires explicit confirmation. Disables account login, archives
+        all owned listings, preserves applications, clears session. Mutating requests require an allowed
+        Origin header. Send {"confirm": true}. This archives the account and listings; use only disposable
+        test accounts. Successful mutation records COMPANY_ARCHIVE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -940,9 +964,9 @@ paths:
       - Applications
       summary: List applications to owned opportunities
       operationId: get_company_applications
-      description: Active company sees applications to its own opportunities, including archived listing history.
-        Withdrawn rows have student_email set to null. Approval is required for applicant detail access and
-        status changes, not for this list.
+      description: Active company sees applications to its own opportunities, including archived listing
+        history. Withdrawn rows have student_email set to null. Approval is required for applicant detail
+        access and status changes, not for this list.
       security:
       - sessionCookie: []
       responses:
@@ -991,11 +1015,11 @@ paths:
       - Applications
       summary: Review application
       operationId: update_application_status
-      description: 'Access: Company. Approved owner only. submitted or legacy pending -> under_review; under_review
-        -> interview, accepted or rejected; interview -> accepted or rejected. Terminal states cannot change.
-        Mutating requests require an allowed Origin header. A company can review applications from an archived
-        opportunity while the company itself remains active and approved. Successful mutation records APPLICATION_STATUS_UPDATE
-        in the same transaction.'
+      description: 'Access: Company. Approved owner only. submitted or legacy pending -> under_review;
+        under_review -> interview, accepted or rejected; interview -> accepted or rejected. Terminal states
+        cannot change. Mutating requests require an allowed Origin header. A company can review applications
+        from an archived opportunity while the company itself remains active and approved. Successful
+        mutation records APPLICATION_STATUS_UPDATE in the same transaction.'
       security:
       - sessionCookie: []
       responses:
@@ -1061,8 +1085,8 @@ paths:
       - Applications
       summary: Get applicant qualifications
       operationId: get_applicant_student_profile
-      description: Approved owning company only; withdrawn applications return 403. Student number and contact
-        number are not exposed by this endpoint.
+      description: Approved owning company only; withdrawn applications return 403. Student number and
+        contact number are not exposed by this endpoint.
       security:
       - sessionCookie: []
       responses:
@@ -1291,8 +1315,8 @@ paths:
       - Student
       summary: Upload or replace student profile image
       operationId: upload_student_profile_image
-      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512
-        pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 ×
+        512 pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
         not included in the review archive. Mutating requests require an allowed Origin header. Successful
         mutation records PROFILE_IMAGE_UPLOAD in the same transaction.
       security:
@@ -1479,9 +1503,10 @@ paths:
       - Student
       summary: Upload or replace student résumé
       operationId: upload_student_resume
-      description: Multipart field resume. One PDF, 1–30 pages, unencrypted, maximum 2 MiB file and 3 MiB request.
-        Valid PDF signature and readable content required. Replaces existing résumé. Mutating requests require
-        an allowed Origin header. Successful mutation records RESUME_UPLOAD in the same transaction.
+      description: Multipart field resume. One PDF, 1–30 pages, unencrypted, maximum 2 MiB file and 3
+        MiB request. Valid PDF signature and readable content required. Replaces existing résumé. Mutating
+        requests require an allowed Origin header. Successful mutation records RESUME_UPLOAD in the same
+        transaction.
       security:
       - sessionCookie: []
       responses:
@@ -1672,8 +1697,8 @@ paths:
       - Company
       summary: Upload or replace company logo
       operationId: upload_company_logo
-      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 × 512
-        pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
+      description: Multipart field image, exactly one file. Processed into WebP, database limits 512 ×
+        512 pixels and 2 MiB stored data. Input size and allowed source formats are controlled by image_utils.py,
         not included in the review archive. Mutating requests require an allowed Origin header. Successful
         mutation records COMPANY_LOGO_UPLOAD in the same transaction.
       security:
@@ -2042,9 +2067,9 @@ paths:
       - Administration
       summary: Approve or revoke company
       operationId: admin_company_approval
-      description: Admin sets is_approved; archived companies cannot be approved. Each successful request creates
-        a notification, even if unchanged. Mutating requests require an allowed Origin header. Successful mutation
-        records COMPANY_APPROVAL in the same transaction.
+      description: Admin sets is_approved; archived companies cannot be approved. Each successful request
+        creates a notification, even if unchanged. Mutating requests require an allowed Origin header.
+        Successful mutation records COMPANY_APPROVAL in the same transaction.
       security:
       - sessionCookie: []
       responses:
@@ -2252,8 +2277,8 @@ paths:
       - Notifications
       summary: Mark one notification read
       operationId: read_notification
-      description: 'Access: Authenticated. Own record only. Repeated marking preserves the first read timestamp.
-        Mutating requests require an allowed Origin header.'
+      description: 'Access: Authenticated. Own record only. Repeated marking preserves the first read
+        timestamp. Mutating requests require an allowed Origin header.'
       security:
       - sessionCookie: []
       responses:
@@ -2323,8 +2348,8 @@ paths:
       summary: List activity and authentication audit logs
       operationId: admin_audit_logs
       description: Administrator only. Ordered by created_at descending then id descending. Exact role/action/outcome
-        filters; case-insensitive literal substring search across current actor name, action and details. Historical
-        actor names may be null. Empty filters are ignored. No mutation endpoint.
+        filters; case-insensitive literal substring search across current actor name, action and details.
+        Historical actor names may be null. Empty filters are ignored. No mutation endpoint.
       security:
       - sessionCookie: []
       parameters:
@@ -2362,7 +2387,6 @@ paths:
         schema:
           type: string
           enum:
-          - ''
           - ACCESS_DENIED
           - APPLICATION_STATUS_UPDATE
           - APPLICATION_SUBMIT
@@ -2371,12 +2395,18 @@ paths:
           - COMPANY_ARCHIVE
           - COMPANY_LOGO_DELETE
           - COMPANY_LOGO_UPLOAD
+          - EMAIL_VERIFIED
           - LOGIN_FAILED
           - LOGIN_SUCCESS
           - LOGOUT
           - OPPORTUNITY_ARCHIVE
           - OPPORTUNITY_CREATE
           - OPPORTUNITY_UPDATE
+          - OTP_DELIVERY_FAILED
+          - OTP_FAILED
+          - OTP_ISSUED
+          - OTP_VERIFIED
+          - PASSWORD_RESET
           - PROFILE_IMAGE_DELETE
           - PROFILE_IMAGE_UPLOAD
           - PROFILE_UPDATE
@@ -2440,13 +2470,226 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /auth/otp/verify:
+    post:
+      tags:
+      - Authentication
+      summary: Verify authentication OTP
+      operationId: verify_login_otp
+      description: Validates a six-digit, single-use OTP against the pending session challenge. Codes
+        expire after five minutes and allow up to five verification attempts. Successful verification
+        establishes an authenticated session.
+      security:
+      - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OTPVerification'
+      responses:
+        '200':
+          description: OTP verified and authenticated session established.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPAuthenticationResult'
+          headers:
+            Set-Cookie:
+              description: Flask session cookie. HttpOnly, SameSite=Lax and Secure in production.
+              schema:
+                type: string
+        '400':
+          description: Invalid input or verification challenge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request origin or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Authentication service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/otp/resend:
+    post:
+      tags:
+      - Authentication
+      summary: Resend authentication OTP
+      operationId: resend_login_otp
+      description: Requests a replacement OTP using the pending session cookie. The challenge must be
+        unconsumed and created within the previous 30 minutes. A 60-second cooldown and issuance limits
+        apply. A successful resend replaces the challenge.
+      security:
+      - sessionCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OTPResend'
+      responses:
+        '202':
+          description: Replacement verification challenge issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPChallenge'
+          headers:
+            Set-Cookie:
+              description: Updates the session-bound verification state.
+              schema:
+                type: string
+        '400':
+          description: Invalid input or verification challenge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request origin or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Email verification unavailable or delivery failed. A pending challenge may still
+            exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OTPDeliveryError'
+  /auth/password-reset/request:
+    post:
+      tags:
+      - Authentication
+      summary: Request password recovery
+      operationId: request_password_reset
+      description: Starts email-based password recovery. Eligible and unknown accounts receive a generic
+        response to limit account disclosure. Recovery is subject to request limits.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      responses:
+        '202':
+          description: Recovery request accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PasswordResetChallenge'
+          headers:
+            Set-Cookie:
+              description: Updates the session-bound verification state.
+              schema:
+                type: string
+        '400':
+          description: Invalid input or verification challenge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request origin or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Authentication service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/password-reset/confirm:
+    post:
+      tags:
+      - Authentication
+      summary: Confirm password reset
+      operationId: confirm_password_reset
+      description: Validates the session-bound recovery code, replaces the password hash, increments the
+        authentication version and invalidates existing authentication sessions and OTP challenges. The
+        user must log in again.
+      security:
+      - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirm'
+      responses:
+        '200':
+          description: Password successfully reset.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '400':
+          description: Invalid input or verification challenge.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Request origin or access denied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Request limit exceeded or cooldown active.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Authentication service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Account authentication state changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     sessionCookie:
       type: apiKey
       in: cookie
       name: session
-      description: Flask session cookie issued by login. Not a bearer token.
+      description: Flask session cookie. Pending OTP sessions are restricted to their respective verification
+        flow. Authenticated access requires successful OTP verification.
   schemas:
     Message:
       type: object
@@ -2507,8 +2750,8 @@ components:
           type: string
           format: email
           maxLength: 254
-          description: Students require @my.xu.edu.ph. Manual administrator verification, not email ownership
-            verification.
+          description: Students must use an @my.xu.edu.ph address. Email ownership verification requires
+            OTP. Administrative eligibility verification remains separate.
         password:
           type: string
           format: password
@@ -2528,24 +2771,7 @@ components:
       - password
       - role
     RegistrationResult:
-      type: object
-      properties:
-        message:
-          type: string
-        user_id:
-          type: integer
-        role:
-          type: string
-          enum:
-          - student
-          - company
-        verified:
-          type: boolean
-      required:
-      - message
-      - user_id
-      - role
-      - verified
+      $ref: '#/components/schemas/OTPChallenge'
     User:
       type: object
       properties:
@@ -2933,8 +3159,8 @@ components:
           - interview
           - accepted
           - rejected
-          description: The server rejects invalid transitions. submitted is not a reachable target under current
-            rules.
+          description: The server rejects invalid transitions. submitted is not a reachable target under
+            current rules.
       required:
       - status
     StudentProfileInput:
@@ -3520,12 +3746,18 @@ components:
           - COMPANY_ARCHIVE
           - COMPANY_LOGO_DELETE
           - COMPANY_LOGO_UPLOAD
+          - EMAIL_VERIFIED
           - LOGIN_FAILED
           - LOGIN_SUCCESS
           - LOGOUT
           - OPPORTUNITY_ARCHIVE
           - OPPORTUNITY_CREATE
           - OPPORTUNITY_UPDATE
+          - OTP_DELIVERY_FAILED
+          - OTP_FAILED
+          - OTP_ISSUED
+          - OTP_VERIFIED
+          - PASSWORD_RESET
           - PROFILE_IMAGE_DELETE
           - PROFILE_IMAGE_UPLOAD
           - PROFILE_UPDATE
@@ -3613,3 +3845,122 @@ components:
               type: string
             search:
               type: string
+    OTPChallenge:
+      type: object
+      properties:
+        message:
+          type: string
+        otp_required:
+          type: boolean
+          enum:
+          - true
+        challenge_id:
+          type: string
+          description: Opaque session-bound challenge identifier.
+        purpose:
+          type: string
+          enum:
+          - email_verification
+          - login
+        expires_in:
+          type: integer
+          example: 300
+      required:
+      - message
+      - otp_required
+      - challenge_id
+      - purpose
+      - expires_in
+    OTPVerification:
+      type: object
+      properties:
+        challenge_id:
+          type: string
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+          minLength: 6
+          maxLength: 6
+          writeOnly: true
+      required:
+      - challenge_id
+      - code
+    OTPResend:
+      type: object
+      description: The pending challenge is retrieved from the Flask session cookie. No request fields
+        are required.
+      example: {}
+    OTPAuthenticationResult:
+      type: object
+      properties:
+        message:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+      required:
+      - user
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+      required:
+      - email
+    PasswordResetChallenge:
+      type: object
+      properties:
+        message:
+          type: string
+        challenge_id:
+          type: string
+        expires_in:
+          type: integer
+          example: 300
+      required:
+      - message
+      - challenge_id
+      - expires_in
+    PasswordResetConfirm:
+      type: object
+      properties:
+        challenge_id:
+          type: string
+        code:
+          type: string
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+        password_confirmation:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          writeOnly: true
+      required:
+      - challenge_id
+      - code
+      - password
+      - password_confirmation
+    OTPDeliveryError:
+      type: object
+      properties:
+        error:
+          type: string
+        otp_required:
+          type: boolean
+        challenge_id:
+          type: string
+        purpose:
+          type: string
+          enum:
+          - email_verification
+          - login
+      required:
+      - error

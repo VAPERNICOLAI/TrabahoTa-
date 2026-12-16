@@ -65,6 +65,7 @@ form.addEventListener("submit", async function (event) {
     try {
         const response = await fetch(REGISTER_API, {
             method: "POST",
+            credentials: "include",
             headers: {
                 "Content-Type": "application/json"
             },
@@ -75,6 +76,18 @@ form.addEventListener("submit", async function (event) {
 
         if (!response.ok) {
             throw new Error(result.error || "Registration failed");
+        }
+
+        if (result.otp_required && result.challenge_id) {
+            sessionStorage.setItem(
+                "trabahota_otp_challenge",
+                result.challenge_id
+            );
+
+            form.reset();
+
+            window.location.replace("verify-email.html");
+            return;
         }
 
         // Show green success message below button

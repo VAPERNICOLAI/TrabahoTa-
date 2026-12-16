@@ -16,6 +16,8 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from database import init_db, get_db_connection, USE_POSTGRES
+from auth_otp import begin_otp, install_otp_auth
+from password_recovery import recovery_api
 
 
 # =====================================================
@@ -104,6 +106,8 @@ def protect_against_csrf():
 
 
 init_db()
+install_otp_auth(app)
+app.register_blueprint(recovery_api)
 
 # =====================================================
 # DATABASE COMPATIBILITY HELPERS
@@ -550,12 +554,17 @@ def register():
 
         connection.commit()
 
-        return jsonify({
-            "message": "Registration successful",
-            "user_id": user_id,
-            "role": role,
-            "verified": False
-        }), 201
+        return begin_otp(
+            connection,
+            {
+                "id": user_id,
+                "email": email,
+                "role": role,
+                "auth_version": 0
+            },
+            "email_verification",
+            registration=True
+        )
 
     except INTEGRITY_ERRORS:
         connection.rollback()
@@ -621,7 +630,9 @@ def login():
                 email,
                 password_hash,
                 role,
-                is_verified
+                is_verified,
+                email_verified_at,
+                auth_version
             FROM users
             WHERE email = ?
               AND NOT EXISTS (
@@ -645,29 +656,17 @@ def login():
                 "error": "Invalid email or password"
             }), 401
 
-        session.clear()
-        session.permanent = True
-        session["user_id"] = user["id"]
-        session["role"] = user["role"]
-
-        connection.rollback()
-
-        record_authentication_audit(
-            "LOGIN_SUCCESS",
-            actor_user_id=user["id"],
-            actor_role=user["role"],
+        purpose = (
+            "email_verification"
+            if user["email_verified_at"] is None
+            else "login"
         )
 
-        return jsonify({
-            "message": "Login successful",
-            "user": {
-                "id": user["id"],
-                "full_name": user["full_name"],
-                "email": user["email"],
-                "role": user["role"],
-                "is_verified": bool(user["is_verified"])
-            }
-        }), 200
+        return begin_otp(
+            connection,
+            user,
+            purpose
+        )
 
     finally:
         connection.close()

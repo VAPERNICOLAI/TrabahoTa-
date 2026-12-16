@@ -22,7 +22,7 @@ TrabahoTa! connects Xavier University student applicants with participating comp
 
 ## Architecture
 
-Browser (HTML, CSS, JavaScript) → Netlify `/api` proxy → Flask/Gunicorn on Render → PostgreSQL. Local development uses SQLite. The project exposes 51 REST operations and ten relational tables. PDF résumés and processed images are stored in database binary columns. Authentication uses Flask session cookies rather than JWT, with role and resource-ownership checks and an Origin check on mutating API requests.
+Browser (HTML, CSS, JavaScript) → Netlify `/api` proxy → Flask/Gunicorn on Render → PostgreSQL. Local development uses SQLite. The project exposes 55 REST operations across 44 resource paths and 12 relational tables. PDF résumés and processed images are stored in database binary columns. Authentication uses Flask session cookies rather than JWT, with role and resource-ownership checks and an Origin check on mutating API requests.
 
 ## Local development
 
@@ -57,7 +57,7 @@ Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/heal
 
 ## Documentation
 
-- `docs/openapi.yaml`: OpenAPI 3.0.3 description of the 51 implemented operations (source-reconciled request/response documentation; image input details delegated to image_utils.py).
+- `docs/openapi.yaml`: OpenAPI 3.0.3 description of the 55 implemented operations (source-reconciled request/response documentation; image input details delegated to image_utils.py).
 - `docs/ERD.md`: ten-table entity relationship diagram and constraints (reconciled against backend/database.py).
 
 ## Verification evidence
@@ -70,8 +70,76 @@ Open http://127.0.0.1:5500. Backend health check: http://127.0.0.1:5000/api/heal
 
 ## Activity audit release
 
-Step 62 records 21 authentication, authorization and business event types. Administrators can retrieve and filter records at `GET /api/admin/audit-logs`. The frontend refreshes every 30 seconds while visible. Developer-reported checks: 225 automated assertions, five local browser checks and ten live browser checks passed before the visual revision. Encrypted backup workflow 49561455197 succeeded; download and restore verification remain necessary.
+The system records 27 authentication, authorization and business audit event types. Administrators can retrieve and filter records using `GET /api/admin/audit-logs`. Audit coverage includes OTP issuance, verification, failed attempts, delivery failures, email verification and password recovery. Encrypted PostgreSQL backups and isolated restoration were successfully tested on the previous production schema.
 
 ## Limitations and future work
 
-Email ownership verification is not automated. Manual verification and approval are implemented, but are not independent proof of email ownership or company identity. Full backup restoration, credential rotation, comprehensive security/concurrency testing and final authenticated production browser testing are outstanding. The shared visual design refresh is included; authenticated regression testing of this revision is pending. The previously reported Render database expiration is December 17, 2026; confirm the current plan/expiration and arrange continuity before then. Do not publish credentials, production data or backup files.
+Email ownership verification is implemented through one-time verification codes. Administrative student verification and company approval remain separate eligibility controls. Production OTP deployment, credential rotation, hosting continuity confirmation and authenticated production regression testing remain pending. Never publish credentials, OTP codes, production data or database backups.
+
+
+## Email OTP and Password Recovery
+
+TrabahoTa! v2.2.0 introduces email-based verification for
+registration, login and password recovery.
+
+### Authentication workflow
+
+1. The user registers or submits valid login credentials.
+2. The backend generates a six-digit verification code.
+3. Brevo delivers the code through its transactional email API.
+4. The user submits the code within five minutes.
+5. The backend validates the challenge and pending session.
+6. Successful authentication establishes a role-based session.
+
+### Security controls
+
+- Cryptographically generated six-digit OTPs.
+- HMAC-SHA256 OTP digest storage.
+- Five-minute OTP expiration.
+- Maximum of five verification attempts per challenge.
+- 60-second resend cooldown.
+- Authentication request rate limiting.
+- Session-bound verification challenges.
+- Single-use OTP enforcement.
+- Password reset invalidation of previous sessions.
+- Authentication and password recovery audit logging.
+
+### Additional REST API operations
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/auth/otp/verify` | Verify authentication code |
+| POST | `/api/auth/otp/resend` | Request another verification code |
+| POST | `/api/auth/password-reset/request` | Start password recovery |
+| POST | `/api/auth/password-reset/confirm` | Confirm password reset |
+
+### Additional environment variables
+
+| Variable | Purpose |
+|---|---|
+| BREVO_API_KEY | Transactional email API credential |
+| BREVO_SENDER_EMAIL | Verified sender address |
+| BREVO_SENDER_NAME | Sender display name |
+| OTP_SECRET_KEY | Dedicated OTP HMAC secret |
+
+Keep credentials outside source control. Configure a persistent,
+independently generated OTP secret for production.
+
+### Validation
+
+| Test suite | Result |
+|---|---|
+| SQLite schema migration | 8/8 |
+| Authentication integration | 29/29 |
+| Password recovery | 24/24 |
+| Frontend/backend audit definitions | 27/27 |
+| PostgreSQL migration | Passed |
+| PostgreSQL authentication and concurrency | 33/33 |
+
+The PostgreSQL concurrency test confirmed that only one of two
+simultaneous verification requests authenticated successfully.
+Automated authentication tests used simulated email delivery.
+Actual email delivery and company account recovery were also
+tested locally.
+
+These results do not constitute a comprehensive security audit.

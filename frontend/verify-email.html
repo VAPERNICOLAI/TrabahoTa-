@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1">
+    <title>Verify Email | TrabahoTa!</title>
+    <link rel="stylesheet" href="css/otp.css">
+    <script src="js/otp.js?v=2.2.1" defer></script>
+</head>
+<body>
+    <main class="otp-card">
+        <header class="brand">
+            <img src="assets/trabahota-mark.svg"
+                 width="44" height="44" alt="">
+            <strong>TrabahoTa!</strong>
+        </header>
+
+        <h1>Verify your email</h1>
+
+        <p class="description">
+            Enter the six-digit verification code sent
+            to your email address.
+        </p>
+
+        <form id="otp-form">
+            <label for="otp-code">Verification code</label>
+
+            <input id="otp-code"
+                   type="text"
+                   inputmode="numeric"
+                   autocomplete="one-time-code"
+                   pattern="[0-9]{6}"
+                   maxlength="6"
+                   placeholder="000000"
+                   required>
+
+            <button id="verify-button" type="submit">
+                Verify and continue
+            </button>
+        </form>
+
+        <p id="otp-message" role="status"
+           aria-live="polite"></p>
+
+        <button id="resend-button" type="button"
+                class="secondary">
+            Resend verification code
+        </button>
+
+        <a href="login.html">Back to login</a>
+
+        <footer>
+            XU ITCC 14 Student Project
+        </footer>
+    </main>
+</body>
+</html>

@@ -24,7 +24,13 @@
         PROFILE_IMAGE_DELETE: "Profile Picture Removed",
         COMPANY_LOGO_UPLOAD: "Company Logo Uploaded",
         COMPANY_LOGO_DELETE: "Company Logo Removed",
-        ACCESS_DENIED: "Access Denied"
+        ACCESS_DENIED: "Access Denied",
+        OTP_ISSUED: "Verification Code Issued",
+        OTP_VERIFIED: "OTP Verification Successful",
+        OTP_FAILED: "OTP Verification Failed",
+        OTP_DELIVERY_FAILED: "OTP Email Delivery Failed",
+        EMAIL_VERIFIED: "Email Address Verified",
+        PASSWORD_RESET: "Password Reset Successful"
     };
 
     let page = 1;
